@@ -17,6 +17,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from altconvert.i18n import t
+
 
 def qimage_to_pil(qimg: QImage) -> Image.Image:
     """Convert any QImage into an RGB PIL Image safely without buffer aliasing."""
@@ -144,7 +146,7 @@ class ScreenCaptureOverlay(QWidget):
             painter.drawText(
                 hint_rect,
                 Qt.AlignmentFlag.AlignCenter,
-                "Metin çekmek istediğiniz alanı sürükleyip seçin • İptal: ESC veya Sağ Tık",
+                t("screen_ocr.hint"),
             )
         painter.end()
 

@@ -648,6 +648,16 @@ def test_ai_cleanup_guardrails_prevent_truncation_and_bullet_drift() -> None:
         server_bullet.shutdown()
         server_bullet.server_close()
 
+    # 3. Default timeout accommodates cold model swap (>=120s) and prompt preserves source language
+    import inspect
+
+    from altconvert.engines.ocr_providers import _CLEANUP_SYSTEM_PROMPT_TR
+
+    sig = inspect.signature(run_ollama_turkish_cleanup)
+    assert float(sig.parameters["timeout"].default) >= 120.0
+    assert "NEVER translate" in _CLEANUP_SYSTEM_PROMPT_TR
+    assert "Spanish" in _CLEANUP_SYSTEM_PROMPT_TR and "English" in _CLEANUP_SYSTEM_PROMPT_TR
+
 
 def test_scanned_pdf_to_txt_fallback_in_worker_and_cli(
     qapp, tmp_path: Path, monkeypatch

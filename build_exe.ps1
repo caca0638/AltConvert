@@ -9,7 +9,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 $Version = (uv run python -c "import altconvert; print(altconvert.__version__)").Trim()
-if (-not $Version) { $Version = "1.5.0" }
+if (-not $Version) { $Version = "1.6.0" }
 
 $running = Get-Process -Name "AltConvert" -ErrorAction SilentlyContinue
 if ($running) {
@@ -48,6 +48,10 @@ $CommonArgs = @(
     "--hidden-import", "altconvert.engines._proc",
     "--hidden-import", "altconvert.engines.web_pdf_engine",
     "--hidden-import", "altconvert.engines.web_audio_engine",
+    "--hidden-import", "altconvert.engines.pdf_tools",
+    "--hidden-import", "altconvert.engines.image_tools",
+    "--hidden-import", "altconvert.pipelines",
+    "--hidden-import", "altconvert.watch_folder",
     "--hidden-import", "altconvert.ui.queue_table",
     "--hidden-import", "altconvert.ui.preview",
     "--hidden-import", "altconvert.ui.ocr_tab",
@@ -55,6 +59,7 @@ $CommonArgs = @(
     "--hidden-import", "altconvert.ui.screen_ocr",
     "--hidden-import", "altconvert.ui.onboarding",
     "--hidden-import", "altconvert.ui.toast",
+    "--hidden-import", "altconvert.ui.tools_tab",
     "--collect-submodules", "send2trash",
     "--collect-submodules", "pdf2docx",
     "--collect-submodules", "docx",

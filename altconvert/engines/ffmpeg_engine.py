@@ -101,6 +101,7 @@ class FFmpegEngine(BaseEngine):
         dst: Path,
         extra_args: list[str] | None = None,
         audio_bitrate: str | None = None,
+        video_quality_preset: str | None = None,
     ) -> list[str]:
         """Construct full FFmpeg argument list with format-specific codecs."""
         exe = str(self._exe) if self._exe else "ffmpeg"
@@ -118,6 +119,25 @@ class FFmpegEngine(BaseEngine):
                 ]
             elif dst_ext in AUDIO_FORMATS:
                 extra = ["-vn", *get_audio_codec_args(dst_ext, bitrate=audio_bitrate)]
+            elif video_quality_preset and dst_ext in VIDEO_FORMATS:
+                crf = VIDEO_QUALITY_CRF.get(video_quality_preset.lower(), "26")
+                if dst_ext == "webm":
+                    extra = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", crf]
+                elif dst_ext in {"mp4", "mkv", "mov"}:
+                    extra = [
+                        "-c:v",
+                        "libx264",
+                        "-crf",
+                        crf,
+                        "-preset",
+                        "veryfast",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        audio_bitrate or "192k",
+                    ]
+                else:
+                    extra = []
             else:
                 extra = []
 
@@ -171,6 +191,7 @@ class FFmpegEngine(BaseEngine):
         cancel_event: threading.Event | None = None,
         progress_callback: Callable[[int], None] | None = None,
         audio_bitrate: str | None = None,
+        video_quality_preset: str | None = None,
     ) -> None:
         self._run_ffmpeg(
             src,
@@ -179,6 +200,7 @@ class FFmpegEngine(BaseEngine):
             cancel_event=cancel_event,
             progress_callback=progress_callback,
             audio_bitrate=audio_bitrate,
+            video_quality_preset=video_quality_preset,
         )
 
     def extract_audio(
@@ -206,6 +228,7 @@ class FFmpegEngine(BaseEngine):
         cancel_event: threading.Event | None,
         progress_callback: Callable[[int], None] | None,
         audio_bitrate: str | None = None,
+        video_quality_preset: str | None = None,
     ) -> None:
         if not self.is_available() or self._exe is None:
             raise ConversionError("FFmpeg bulunamadı.")
@@ -214,7 +237,13 @@ class FFmpegEngine(BaseEngine):
             dst.unlink(missing_ok=True)
             raise ConversionError("FFmpeg dönüşümü iptal edildi.")
 
-        cmd = self.build_command(src, dst, extra_args=extra_args, audio_bitrate=audio_bitrate)
+        cmd = self.build_command(
+            src,
+            dst,
+            extra_args=extra_args,
+            audio_bitrate=audio_bitrate,
+            video_quality_preset=video_quality_preset,
+        )
 
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(

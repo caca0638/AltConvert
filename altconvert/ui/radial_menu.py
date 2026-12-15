@@ -28,6 +28,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from altconvert.i18n import t
 from altconvert.ui.theme import get_format_accent
 
 
@@ -383,13 +384,13 @@ class RadialMenu(QWidget):
             else None
         )
         if hovered_slice is None:
-            raw_title = self._center_label or "Dönüştür"
-            hub_sub = "İptal (Merkez / Esc)"
+            raw_title = self._center_label or t("nav.convert")
+            hub_sub = t("radial.cancel_hint")
             title_color = QColor(15, 23, 42) if is_light else QColor(226, 232, 240)
             sub_color = QColor(100, 116, 139) if is_light else QColor(148, 163, 184)
         elif not hovered_slice.enabled:
             raw_title = hovered_slice.display_label
-            hub_sub = "Motor Kur"
+            hub_sub = t("engines.install")
             title_color = QColor(217, 119, 6) if is_light else QColor(251, 191, 36)
             sub_color = QColor(180, 83, 9) if is_light else QColor(253, 224, 71)
         else:
@@ -403,7 +404,7 @@ class RadialMenu(QWidget):
                 if src_ext
                 else f"→ {hovered_slice.display_label}"
             )
-            hub_sub = hovered_slice.engine_name or "Hazır"
+            hub_sub = hovered_slice.engine_name or t("convert.status_ready")
             hov_accent = QColor(get_format_accent(hovered_slice.ext, hovered_slice.action))
             title_color = hov_accent.darker(115) if is_light else hov_accent.lighter(120)
             sub_color = QColor(51, 65, 85) if is_light else QColor(203, 213, 225)

@@ -33,15 +33,11 @@ from PySide6.QtWidgets import (
 from altconvert.config import AppConfig
 from altconvert.engines import EngineRegistry
 from altconvert.engines.ocr_engine import OcrEngine, get_available_ocr_languages
-from altconvert.engines.ocr_preprocess import (
-    PREPROCESS_MODE_LABELS,
-    load_rgb_with_exif,
-)
+from altconvert.engines.ocr_preprocess import load_rgb_with_exif
 from altconvert.engines.ocr_providers import (
     DEFAULT_OLLAMA_TEXT_MODEL,
     DEFAULT_OLLAMA_URL,
     DEFAULT_OLLAMA_VISION_MODEL,
-    OCR_PROVIDER_LABELS,
     list_ollama_models,
     pick_best_ollama_text_model,
     pick_best_ollama_vision_model,
@@ -49,6 +45,7 @@ from altconvert.engines.ocr_providers import (
     pull_ollama_model,
     run_ollama_turkish_cleanup,
 )
+from altconvert.i18n import t
 from altconvert.ui.ocr_canvas import OcrImageCanvas, pil_to_qpixmap
 from altconvert.ui.screen_ocr import qimage_to_pil
 
@@ -382,29 +379,28 @@ class OcrStudioWidget(QWidget):
         self._batch_extracted_any = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(8)
 
         # Row 1: Header + language + contrast
         top = QHBoxLayout()
-        header = QLabel("Fotoğraftan Metin Çek (OCR)", self)
-        header.setStyleSheet("font-size: 18px; font-weight: 700;")
-        top.addWidget(header, stretch=1)
+        self._header_lbl = QLabel(t("ocr.title"), self)
+        self._header_lbl.setStyleSheet("font-size: 18px; font-weight: 700;")
+        top.addWidget(self._header_lbl, stretch=1)
 
         self._lang_combo = QComboBox(self)
-        self._lang_combo.addItem("Otomatik (Sistem Dili)", "auto")
+        self._lang_combo.addItem(t("ocr.lang_auto"), "auto")
         self._lang_combo.setMinimumWidth(155)
         self._lang_combo.currentIndexChanged.connect(self._on_options_changed)
         top.addWidget(self._lang_combo)
 
-        self._contrast_check = QCheckBox("Kontrast / Gölge İyileştir", self)
+        self._contrast_check = QCheckBox(t("ocr.enhance"), self)
         self._contrast_check.setChecked(self._config.ocr_enhance_contrast)
         self._contrast_check.stateChanged.connect(self._on_options_changed)
         top.addWidget(self._contrast_check)
 
-        self._adv_toggle_btn = QPushButton("Seçenekler ▴", self)
+        self._adv_toggle_btn = QPushButton(t("ocr.options_open"), self)
         self._adv_toggle_btn.setStyleSheet("QPushButton { padding: 4px 8px; font-size: 12px; }")
-        self._adv_toggle_btn.setToolTip("OCR motor ve görüntü tipi ayar satırını gizle/göster")
         self._adv_toggle_btn.clicked.connect(self._toggle_advanced_panel)
         top.addWidget(self._adv_toggle_btn)
         lay.addLayout(top)
@@ -414,32 +410,39 @@ class OcrStudioWidget(QWidget):
         mode_row = QHBoxLayout(self._advanced_panel)
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_row.setSpacing(8)
-        mode_row.addWidget(QLabel("Motor:", self._advanced_panel))
+        self._provider_lbl = QLabel(t("ocr.provider_lbl"), self._advanced_panel)
+        mode_row.addWidget(self._provider_lbl)
         self._provider_combo = QComboBox(self._advanced_panel)
-        for code, label in OCR_PROVIDER_LABELS:
-            self._provider_combo.addItem(label, code)
+        self._provider_combo.addItem(t("ocr.prov_auto"), "auto")
+        self._provider_combo.addItem(t("ocr.prov_ollama"), "ollama_vision")
+        self._provider_combo.addItem(t("ocr.prov_winrt"), "winrt")
         p_idx = self._provider_combo.findData(self._config.ocr_provider)
         if p_idx >= 0:
             self._provider_combo.setCurrentIndex(p_idx)
         self._provider_combo.currentIndexChanged.connect(self._on_options_changed)
         mode_row.addWidget(self._provider_combo)
 
-        mode_row.addWidget(QLabel("Görüntü Tipi:", self._advanced_panel))
+        self._pre_lbl = QLabel(t("ocr.pre_lbl"), self._advanced_panel)
+        mode_row.addWidget(self._pre_lbl)
         self._preprocess_combo = QComboBox(self._advanced_panel)
-        for code, label in PREPROCESS_MODE_LABELS:
-            self._preprocess_combo.addItem(label, code)
+        self._preprocess_combo.addItem(t("ocr.pre_auto"), "auto")
+        self._preprocess_combo.addItem(t("ocr.pre_screen"), "screenshot")
+        self._preprocess_combo.addItem(t("ocr.pre_doc"), "document")
+        self._preprocess_combo.addItem(t("ocr.pre_hw"), "handwriting_classic")
+        self._preprocess_combo.addItem(t("ocr.pre_none"), "none")
         m_idx = self._preprocess_combo.findData(self._config.ocr_preprocess_mode)
         if m_idx >= 0:
             self._preprocess_combo.setCurrentIndex(m_idx)
         self._preprocess_combo.currentIndexChanged.connect(self._on_options_changed)
         mode_row.addWidget(self._preprocess_combo)
 
-        self._ollama_badge = QLabel("Yerel AI: Kontrol ediliyor...", self._advanced_panel)
+        self._ollama_last_state: tuple[bool, list[str]] | None = None
+        self._ollama_badge = QLabel("Ollama: ...", self._advanced_panel)
         self._ollama_badge.setProperty("muted", "true")
         mode_row.addWidget(self._ollama_badge, stretch=1)
 
         self._pull_model_btn = QPushButton(
-            f"El Yazısı Modeli İndir ({self._config.ollama_vision_model})",
+            f"Ollama: {self._config.ollama_vision_model}",
             self._advanced_panel,
         )
         self._pull_model_btn.setVisible(False)
@@ -452,27 +455,26 @@ class OcrStudioWidget(QWidget):
         # Row 3a: Source input actions
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        pick_btn = QPushButton("Görsel / PDF Seç...", self)
-        pick_btn.setProperty("primary", "true")
-        pick_btn.setStyleSheet(_compact_action_css)
-        pick_btn.clicked.connect(self._pick_image_dialog)
-        actions.addWidget(pick_btn)
+        self._pick_btn = QPushButton(t("ocr.pick_btn"), self)
+        self._pick_btn.setProperty("primary", "true")
+        self._pick_btn.setStyleSheet(_compact_action_css)
+        self._pick_btn.clicked.connect(self._pick_image_dialog)
+        actions.addWidget(self._pick_btn)
 
-        paste_btn = QPushButton("Panodan Yapıştır (Ctrl+V)", self)
-        paste_btn.setStyleSheet(_compact_action_css)
-        paste_btn.clicked.connect(self.paste_from_clipboard)
-        actions.addWidget(paste_btn)
+        self._paste_btn = QPushButton(t("ocr.paste_btn"), self)
+        self._paste_btn.setStyleSheet(_compact_action_css)
+        self._paste_btn.clicked.connect(self.paste_from_clipboard)
+        actions.addWidget(self._paste_btn)
 
-        screen_btn = QPushButton("Ekrandan Yakala", self)
-        screen_btn.setStyleSheet(_compact_action_css)
-        screen_btn.clicked.connect(self.screen_capture_requested.emit)
-        actions.addWidget(screen_btn)
+        self._screen_btn = QPushButton(t("ocr.snip_btn"), self)
+        self._screen_btn.setStyleSheet(_compact_action_css)
+        self._screen_btn.clicked.connect(self.screen_capture_requested.emit)
+        actions.addWidget(self._screen_btn)
 
         actions.addStretch(1)
 
-        self._extract_btn = QPushButton("Tümünü Çek", self)
+        self._extract_btn = QPushButton(t("ocr.extract_all"), self)
         self._extract_btn.setStyleSheet(_compact_action_css)
-        self._extract_btn.setToolTip("Kutu seçmeden görselin veya PDF'in tamamından metin çeker")
         self._extract_btn.clicked.connect(self.run_ocr)
         actions.addWidget(self._extract_btn)
         lay.addLayout(actions)
@@ -480,14 +482,11 @@ class OcrStudioWidget(QWidget):
         # Row 3b: Selection workflow controls
         sel_actions = QHBoxLayout()
         sel_actions.setSpacing(8)
-        self._multi_region_check = QCheckBox("Çoklu Seçim (1, 2, 3)", self)
-        self._multi_region_check.setToolTip(
-            "Açıkken birden fazla kutu çizip biriktirir, sonra tek seferde çekersiniz"
-        )
+        self._multi_region_check = QCheckBox(t("ocr.multi_region"), self)
         self._multi_region_check.toggled.connect(self._on_multi_select_toggled)
         sel_actions.addWidget(self._multi_region_check)
 
-        self._extract_regions_btn = QPushButton("Seçili Bölgelerden Çek (0)", self)
+        self._extract_regions_btn = QPushButton(t("ocr.extract_regions", count=0), self)
         self._extract_regions_btn.setProperty("primary", "true")
         self._extract_regions_btn.setStyleSheet(_compact_action_css)
         self._extract_regions_btn.setVisible(False)
@@ -495,18 +494,13 @@ class OcrStudioWidget(QWidget):
         self._extract_regions_btn.clicked.connect(self.run_queued_regions_ocr)
         sel_actions.addWidget(self._extract_regions_btn)
 
-        self._append_mode_check = QCheckBox("Sonuna Ekle", self)
+        self._append_mode_check = QCheckBox(t("ocr.append"), self)
         self._append_mode_check.setChecked(True)
-        self._append_mode_check.setToolTip(
-            "İşaretliyken seçilen kutuların metinleri alt alta birikir; "
-            "kapatırsanız her yeni kutu mevcut metni değiştirir"
-        )
         sel_actions.addWidget(self._append_mode_check)
         sel_actions.addStretch(1)
 
-        self._cancel_ocr_btn = QPushButton("İptal Et", self)
+        self._cancel_ocr_btn = QPushButton(t("ocr.cancel"), self)
         self._cancel_ocr_btn.setStyleSheet(_compact_action_css)
-        self._cancel_ocr_btn.setToolTip("Devam eden OCR, AI veya PDF işlemini iptal eder")
         self._cancel_ocr_btn.setVisible(False)
         self._cancel_ocr_btn.clicked.connect(self._cancel_active_operations)
         sel_actions.addWidget(self._cancel_ocr_btn)
@@ -536,23 +530,18 @@ class OcrStudioWidget(QWidget):
         r_lay.setSpacing(8)
 
         r_head = QHBoxLayout()
-        self._status_lbl = QLabel(
-            "Hazır — görsel yükleyin ve istediğiniz alanın etrafına kutu çizin.", right
-        )
+        self._status_lbl = QLabel(t("ocr.status_ready"), right)
         self._status_lbl.setProperty("muted", "true")
         self._status_lbl.setWordWrap(True)
         r_head.addWidget(self._status_lbl, stretch=1)
 
-        self._stats_lbl = QLabel("0 karakter", right)
+        self._stats_lbl = QLabel(t("ocr.chars", count=0), right)
         self._stats_lbl.setProperty("muted", "true")
         r_head.addWidget(self._stats_lbl)
         r_lay.addLayout(r_head)
 
         self._text_edit = QPlainTextEdit(right)
-        self._text_edit.setPlaceholderText(
-            "Fotoğraf üzerinden seçtiğiniz bölgelerin metni burada birikir...\n"
-            "(Kutu çizmek için sol tuşla sürükleyin; kaydırmak için Space+Sürükle veya Sağ Tuş)"
-        )
+        self._text_edit.setPlaceholderText(t("ocr.output_ph"))
         self._text_edit.textChanged.connect(self._update_text_stats)
         r_lay.addWidget(self._text_edit, stretch=1)
 
@@ -560,20 +549,19 @@ class OcrStudioWidget(QWidget):
 
         out_row_1 = QHBoxLayout()
         out_row_1.setSpacing(6)
-        copy_btn = QPushButton("Panoya Kopyala", right)
-        copy_btn.setProperty("primary", "true")
-        copy_btn.setStyleSheet(_compact_out_css)
-        copy_btn.clicked.connect(self._copy_text_to_clipboard)
-        out_row_1.addWidget(copy_btn)
+        self._copy_btn = QPushButton(t("ocr.copy"), right)
+        self._copy_btn.setProperty("primary", "true")
+        self._copy_btn.setStyleSheet(_compact_out_css)
+        self._copy_btn.clicked.connect(self._copy_text_to_clipboard)
+        out_row_1.addWidget(self._copy_btn)
 
-        save_txt_btn = QPushButton(".txt Kaydet...", right)
-        save_txt_btn.setStyleSheet(_compact_out_css)
-        save_txt_btn.clicked.connect(self._save_as_txt)
-        out_row_1.addWidget(save_txt_btn)
+        self._save_txt_btn = QPushButton(t("ocr.save_txt"), right)
+        self._save_txt_btn.setStyleSheet(_compact_out_css)
+        self._save_txt_btn.clicked.connect(self._save_as_txt)
+        out_row_1.addWidget(self._save_txt_btn)
 
-        self._save_pdf_btn = QPushButton("Aranabilir PDF...", right)
+        self._save_pdf_btn = QPushButton(t("ocr.save_pdf"), right)
         self._save_pdf_btn.setStyleSheet(_compact_out_css)
-        self._save_pdf_btn.setToolTip("Metin katmanlı aranabilir PDF dosyası olarak kaydeder")
         self._save_pdf_btn.clicked.connect(self._save_as_searchable_pdf)
         out_row_1.addWidget(self._save_pdf_btn)
         out_row_1.addStretch(1)
@@ -581,33 +569,29 @@ class OcrStudioWidget(QWidget):
 
         out_row_2 = QHBoxLayout()
         out_row_2.setSpacing(6)
-        self._ai_cleanup_btn = QPushButton("Yazımı Toparla (AI)", right)
+        self._ai_cleanup_btn = QPushButton(t("ocr.ai_clean"), right)
         self._ai_cleanup_btn.setStyleSheet(_compact_out_css)
-        self._ai_cleanup_btn.setToolTip(
-            "Yerel Ollama dil modeliyle Türkçe karakter ve OCR hatalarını bağlama göre düzeltir"
-        )
         self._ai_cleanup_btn.clicked.connect(self.run_ai_cleanup)
         out_row_2.addWidget(self._ai_cleanup_btn)
 
-        self._revert_raw_btn = QPushButton("Ham Metne Dön", right)
+        self._revert_raw_btn = QPushButton(t("ocr.revert"), right)
         self._revert_raw_btn.setStyleSheet(_compact_out_css)
         self._revert_raw_btn.setVisible(False)
         self._revert_raw_btn.clicked.connect(self._revert_raw_text)
         out_row_2.addWidget(self._revert_raw_btn)
 
-        self._diff_btn = QPushButton("Fark", right)
+        self._diff_btn = QPushButton(t("ocr.diff"), right)
         self._diff_btn.setStyleSheet(_compact_out_css)
-        self._diff_btn.setToolTip("AI düzenlemesinin yaptığı değişiklikleri göster")
         self._diff_btn.setVisible(False)
         self._diff_btn.clicked.connect(self._show_cleanup_diff)
         out_row_2.addWidget(self._diff_btn)
 
         out_row_2.addStretch(1)
 
-        clear_btn = QPushButton("Temizle", right)
-        clear_btn.setStyleSheet(_compact_out_css)
-        clear_btn.clicked.connect(self.clear)
-        out_row_2.addWidget(clear_btn)
+        self._clear_btn = QPushButton(t("ocr.clear"), right)
+        self._clear_btn.setStyleSheet(_compact_out_css)
+        self._clear_btn.clicked.connect(self.clear)
+        out_row_2.addWidget(self._clear_btn)
         r_lay.addLayout(out_row_2)
 
         self._splitter.addWidget(right)
@@ -626,10 +610,51 @@ class OcrStudioWidget(QWidget):
     def apply_theme(self, theme: str) -> None:
         self._preview_box.apply_theme(theme)
 
+    def apply_language(self) -> None:
+        self._header_lbl.setText(t("ocr.title"))
+        if self._lang_combo.count() > 0 and self._lang_combo.itemData(0) == "auto":
+            self._lang_combo.setItemText(0, t("ocr.lang_auto"))
+        self._contrast_check.setText(t("ocr.enhance"))
+        showing = not self._advanced_panel.isHidden()
+        self._adv_toggle_btn.setText(t("ocr.options_open") if showing else t("ocr.options_closed"))
+        self._provider_lbl.setText(t("ocr.provider_lbl"))
+        for i, key in enumerate(("ocr.prov_auto", "ocr.prov_ollama", "ocr.prov_winrt")):
+            if i < self._provider_combo.count():
+                self._provider_combo.setItemText(i, t(key))
+        self._pre_lbl.setText(t("ocr.pre_lbl"))
+        for i, key in enumerate(
+            ("ocr.pre_auto", "ocr.pre_screen", "ocr.pre_doc", "ocr.pre_hw", "ocr.pre_none")
+        ):
+            if i < self._preprocess_combo.count():
+                self._preprocess_combo.setItemText(i, t(key))
+        self._pick_btn.setText(t("ocr.pick_btn"))
+        self._paste_btn.setText(t("ocr.paste_btn"))
+        self._screen_btn.setText(t("ocr.snip_btn"))
+        self._extract_btn.setText(t("ocr.extract_all"))
+        self._multi_region_check.setText(t("ocr.multi_region"))
+        self._append_mode_check.setText(t("ocr.append"))
+        self._extract_regions_btn.setText(
+            t("ocr.extract_regions", count=len(self._preview_box.queued_regions()))
+        )
+        self._cancel_ocr_btn.setText(t("ocr.cancel"))
+        self._text_edit.setPlaceholderText(t("ocr.output_ph"))
+        self._copy_btn.setText(t("ocr.copy"))
+        self._save_txt_btn.setText(t("ocr.save_txt"))
+        self._save_pdf_btn.setText(t("ocr.save_pdf"))
+        self._ai_cleanup_btn.setText(t("ocr.ai_clean"))
+        self._revert_raw_btn.setText(t("ocr.revert"))
+        self._diff_btn.setText(t("ocr.diff"))
+        self._clear_btn.setText(t("ocr.clear"))
+        self._update_text_stats()
+        if self._current_file is None and self._current_pil is None:
+            self._status_lbl.setText(t("ocr.status_ready"))
+        self._preview_box.apply_language()
+        self._update_ollama_badge()
+
     def _toggle_advanced_panel(self) -> None:
         showing = self._advanced_panel.isHidden()
         self._advanced_panel.setVisible(showing)
-        self._adv_toggle_btn.setText("Seçenekler ▴" if showing else "Seçenekler ▾")
+        self._adv_toggle_btn.setText(t("ocr.options_open") if showing else t("ocr.options_closed"))
 
     def _on_paste_shortcut(self) -> None:
         if self._text_edit.hasFocus():
@@ -681,7 +706,7 @@ class OcrStudioWidget(QWidget):
         self._lang_combo.blockSignals(True)
         self._lang_combo.clear()
         seen_tags: set[str] = set()
-        self._lang_combo.addItem("Otomatik (Sistem Dili)", "auto")
+        self._lang_combo.addItem(t("ocr.lang_auto"), "auto")
         seen_tags.add("auto")
         for tag, display in langs_obj:
             if tag in seen_tags:
@@ -705,28 +730,35 @@ class OcrStudioWidget(QWidget):
         self._status_worker = worker
         worker.start()
 
-    def _on_ollama_status_ready(self, running: bool, models: object) -> None:
-        if self._shutting_down:
+    def _update_ollama_badge(self) -> None:
+        if self._ollama_last_state is None:
             return
-        model_list = list(models) if isinstance(models, list) else []
+        running, model_list = self._ollama_last_state
         vision_match = pick_best_ollama_vision_model(
             model_list, preferred=self._config.ollama_vision_model
         )
         if not running:
-            self._ollama_badge.setText("Yerel AI: Ollama kapalı (WinRT aktif)")
+            self._ollama_badge.setText(t("ocr.ollama_offline"))
             self._pull_model_btn.setVisible(False)
             return
         if vision_match:
-            self._ollama_badge.setText(f"Yerel AI Hazır ({vision_match} • %100 çevrimdışı)")
+            self._ollama_badge.setText(t("ocr.ollama_ready", model=vision_match))
             self._pull_model_btn.setVisible(False)
         else:
             self._ollama_badge.setText(
-                f"Ollama açık • '{self._config.ollama_vision_model}' eksik"
+                t("ocr.ollama_missing", model=self._config.ollama_vision_model)
             )
             self._pull_model_btn.setText(
-                f"El Yazısı Modeli İndir ({self._config.ollama_vision_model})"
+                t("ocr.ollama_pull", model=self._config.ollama_vision_model)
             )
             self._pull_model_btn.setVisible(True)
+
+    def _on_ollama_status_ready(self, running: bool, models: object) -> None:
+        if self._shutting_down:
+            return
+        model_list = list(models) if isinstance(models, list) else []
+        self._ollama_last_state = (running, model_list)
+        self._update_ollama_badge()
 
     def _start_pull_vision_model(self) -> None:
         if self._pull_worker is not None and self._pull_worker.isRunning():
@@ -828,9 +860,7 @@ class OcrStudioWidget(QWidget):
             return
         self._rotation_deg = (self._rotation_deg + delta_deg) % 360
         self._update_preview_pixmap(reset_fit=True, clear_marks=True)
-        self._status_lbl.setText(
-            f"Görsel {self._rotation_deg}° döndürüldü — istediğiniz bölgeyi seçebilirsiniz."
-        )
+        self._status_lbl.setText(t("ocr.msg_rotated", deg=self._rotation_deg))
 
     def _change_pdf_page(self, delta: int) -> None:
         if self._current_file is None or self._current_file.suffix.lower() != ".pdf":
@@ -849,10 +879,10 @@ class OcrStudioWidget(QWidget):
             self._preview_box.set_pdf_page_info(new_idx, total)
             self._update_preview_pixmap(reset_fit=True, clear_marks=True)
             self._status_lbl.setText(
-                f"Sayfa {new_idx + 1}/{total} hazır — kutu çizerek metin seçebilirsiniz."
+                t("ocr.msg_pdf_page_ready", cur=new_idx + 1, total=total)
             )
         except Exception as exc:
-            self._status_lbl.setText(f"PDF sayfası açılamadı: {exc}")
+            self._status_lbl.setText(t("ocr.msg_pdf_page_err", err=exc))
 
     def _update_preview_pixmap(
         self, *, reset_fit: bool = True, clear_marks: bool = True
@@ -866,7 +896,11 @@ class OcrStudioWidget(QWidget):
         src_size = active_pil.size
         caption = self._current_caption
         if self._pdf_page_count > 0:
-            page_info = f"Sayfa {self._pdf_page_index + 1}/{self._pdf_page_count}"
+            page_info = t(
+                "ocr.page_of",
+                current=self._pdf_page_index + 1,
+                total=self._pdf_page_count,
+            )
             caption = f"{self._current_caption} • {page_info}"
         if self._rotation_deg:
             caption = f"{caption} • {self._rotation_deg}°"
@@ -894,7 +928,7 @@ class OcrStudioWidget(QWidget):
             preview_pil = eng.build_preprocessed_preview(active_pil)
             self._preview_box.set_preview(
                 pil_to_qpixmap(preview_pil),
-                caption=f"{caption} (Ön İşlenmiş)",
+                caption=f"{caption} {t('ocr.preprocessed_tag')}",
                 source_size=src_size,
                 reset_fit=reset_fit,
                 clear_marks=clear_marks,
@@ -910,7 +944,7 @@ class OcrStudioWidget(QWidget):
 
     def _pick_image_dialog(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "Metin Çekilecek Görsel veya PDF Seç", filter=OCR_PICK_FILTER
+            self, t("ocr.dialog_pick"), filter=OCR_PICK_FILTER
         )
         if path_str:
             self.load_file(Path(path_str))
@@ -936,8 +970,8 @@ class OcrStudioWidget(QWidget):
             except Exception as exc:
                 self._base_pil = None
                 self._preview_box.set_pdf_page_info(0, 0)
-                self._preview_box.set_preview(None, caption=f"PDF hatası: {exc}")
-                self._status_lbl.setText(f"PDF açılamadı: {exc}")
+                self._preview_box.set_preview(None, caption=t("ocr.msg_pdf_err", err=exc))
+                self._status_lbl.setText(t("ocr.msg_pdf_open_err", err=exc))
                 return
         else:
             try:
@@ -947,16 +981,14 @@ class OcrStudioWidget(QWidget):
             self._preview_box.set_pdf_page_info(0, 0)
 
         self._update_preview_pixmap(reset_fit=True, clear_marks=True)
-        self._status_lbl.setText(
-            f"{src.name} açıldı — fotoğraf üzerinde kutu çizerek metin çekin (veya 'Tümünü Çek')."
-        )
+        self._status_lbl.setText(t("ocr.msg_file_opened", name=src.name))
         if auto_extract:
             self.run_ocr()
 
     def load_image(
         self,
         pil_img: Image.Image,
-        label: str = "Pano Görseli",
+        label: str = "",
         auto_extract: bool = False,
     ) -> None:
         self._stop_worker()
@@ -967,12 +999,11 @@ class OcrStudioWidget(QWidget):
         self._rotation_deg = 0
         self._pdf_page_index = 0
         self._pdf_page_count = 0
-        self._current_caption = label
+        eff_label = label or t("ocr.clip_label")
+        self._current_caption = eff_label
         self._preview_box.set_pdf_page_info(0, 0)
         self._update_preview_pixmap(reset_fit=True, clear_marks=True)
-        self._status_lbl.setText(
-            f"{label} açıldı — istediğiniz bölgenin etrafına kutu çizerek metni çekin."
-        )
+        self._status_lbl.setText(t("ocr.msg_img_opened", label=eff_label))
         if auto_extract:
             self.run_ocr()
 
@@ -982,7 +1013,7 @@ class OcrStudioWidget(QWidget):
             return
         qimg = cb.image()
         if not qimg.isNull():
-            self.load_image(qimage_to_pil(qimg), label="Panodan Yapıştırılan Görsel")
+            self.load_image(qimage_to_pil(qimg), label=t("ocr.clip_label"))
             return
         mime = cb.mimeData()
         if mime is not None and mime.hasUrls():
@@ -992,7 +1023,7 @@ class OcrStudioWidget(QWidget):
                     if p.is_file():
                         self.load_file(p)
                         return
-        self._status_lbl.setText("Panoda görsel veya görsel dosyası bulunamadı.")
+        self._status_lbl.setText(t("ocr.msg_clip_no_img"))
 
     # --- Region Selection & OCR Dispatch ---
 
@@ -1001,22 +1032,17 @@ class OcrStudioWidget(QWidget):
         self._extract_regions_btn.setVisible(checked)
         if not checked:
             self._preview_box.clear_queued_regions()
-            self._extract_regions_btn.setText("Seçili Bölgelerden Çek (0)")
+            self._extract_regions_btn.setText(t("ocr.extract_regions", count=0))
             self._extract_regions_btn.setEnabled(False)
-            self._status_lbl.setText(
-                "Tek seçim modu — kutuyu çizip bıraktığınız anda metin çekilir."
-            )
+            self._status_lbl.setText(t("ocr.msg_single_mode"))
         else:
             count = len(self._preview_box.queued_regions())
-            self._extract_regions_btn.setText(f"Seçili Bölgelerden Çek ({count})")
+            self._extract_regions_btn.setText(t("ocr.extract_regions", count=count))
             self._extract_regions_btn.setEnabled(count > 0)
-            self._status_lbl.setText(
-                "Çoklu seçim modu — 1, 2, 3... kutularını çizin ve "
-                "'Seçili Bölgelerden Çek' butonuna basın."
-            )
+            self._status_lbl.setText(t("ocr.msg_multi_mode"))
 
     def _on_queued_regions_changed(self, count: int) -> None:
-        self._extract_regions_btn.setText(f"Seçili Bölgelerden Çek ({count})")
+        self._extract_regions_btn.setText(t("ocr.extract_regions", count=count))
         self._extract_regions_btn.setEnabled(count > 0)
 
     def _crop_region(self, active_pil: Image.Image, rect: QRect) -> Image.Image:
@@ -1040,7 +1066,7 @@ class OcrStudioWidget(QWidget):
         active_pil = self._active_pil()
         rects = self._preview_box.queued_regions()
         if active_pil is None or not rects:
-            self._status_lbl.setText("Önce tuval üzerinde en az bir bölge kutusu çizin.")
+            self._status_lbl.setText(t("ocr.msg_draw_box_first"))
             return
         batch = [(r, self._crop_region(active_pil, r)) for r in rects]
         self._preview_box.clear_queued_regions()
@@ -1062,9 +1088,9 @@ class OcrStudioWidget(QWidget):
         self._revert_raw_btn.setVisible(False)
         total = len(regions)
         self._status_lbl.setText(
-            "Seçili bölge tanınıyor..."
+            t("ocr.msg_region_running")
             if total == 1
-            else f"{total} seçili bölge sırayla tanınıyor..."
+            else t("ocr.msg_regions_running", total=total)
         )
         opts = self._current_ocr_options()
         worker = OcrExtractWorker(
@@ -1090,7 +1116,7 @@ class OcrStudioWidget(QWidget):
         if isinstance(rect_obj, QRect):
             self._preview_box.set_processing_region(rect_obj)
         if total > 1:
-            self._status_lbl.setText(f"Bölge {current}/{total} tanınıyor...")
+            self._status_lbl.setText(t("ocr.msg_region_step", cur=current, total=total))
 
     def _on_region_done(self, rect_obj: object, text: str) -> None:
         cleaned = text.strip()
@@ -1120,15 +1146,13 @@ class OcrStudioWidget(QWidget):
         self._extract_regions_btn.setEnabled(count > 0)
         self._sync_cancel_button(exclude=self._worker)
         if self._batch_extracted_any:
-            self._status_lbl.setText(
-                "Seçili bölgeden metin çıkarıldı (yeni kutu çizerek devam edebilirsiniz)."
-            )
+            self._status_lbl.setText(t("ocr.msg_region_done"))
         else:
-            self._status_lbl.setText("Seçili bölgede okunabilir metin bulunamadı.")
+            self._status_lbl.setText(t("ocr.msg_region_empty"))
 
     def run_ocr(self) -> None:
         if self._current_file is None and self._base_pil is None and self._current_pil is None:
-            self._status_lbl.setText("Önce bir görsel seçin, yapıştırın veya ekrandan yakalayın.")
+            self._status_lbl.setText(t("ocr.msg_pick_first"))
             return
         self._stop_worker()
         self._preview_box.set_processing_region(None)
@@ -1137,7 +1161,7 @@ class OcrStudioWidget(QWidget):
         self._cancel_ocr_btn.setVisible(True)
         self._raw_ocr_text = None
         self._revert_raw_btn.setVisible(False)
-        self._status_lbl.setText("Tam belge / görsel tanınıyor...")
+        self._status_lbl.setText(t("ocr.msg_full_running"))
 
         opts = self._current_ocr_options()
         use_pil = (
@@ -1177,9 +1201,9 @@ class OcrStudioWidget(QWidget):
         self._sync_cancel_button(exclude=self._worker)
         self._text_edit.setPlainText(text)
         if text.strip():
-            self._status_lbl.setText("Tüm görselden metin çıkarıldı.")
+            self._status_lbl.setText(t("ocr.msg_full_done"))
         else:
-            self._status_lbl.setText("Görselde okunabilir metin bulunamadı.")
+            self._status_lbl.setText(t("ocr.msg_full_empty"))
 
     def _on_worker_error(self, err: str) -> None:
         self._preview_box.set_processing_region(None)
@@ -1187,18 +1211,18 @@ class OcrStudioWidget(QWidget):
         count = len(self._preview_box.queued_regions())
         self._extract_regions_btn.setEnabled(count > 0)
         self._sync_cancel_button(exclude=self._worker)
-        self._status_lbl.setText(f"OCR hatası: {err}")
+        self._status_lbl.setText(t("ocr.msg_ocr_err", err=err))
 
     def run_ai_cleanup(self) -> None:
         raw = self._text_edit.toPlainText().strip()
         if not raw:
-            self._status_lbl.setText("Önce görselden metin çıkarın veya metin girin.")
+            self._status_lbl.setText(t("ocr.msg_ai_need_text"))
             return
         self._stop_cleanup_worker()
         self._raw_ocr_text = self._text_edit.toPlainText()
         self._ai_cleanup_btn.setEnabled(False)
         self._cancel_ocr_btn.setVisible(True)
-        self._status_lbl.setText("Yerel Ollama modeli ile Türkçe yazım toparlanıyor...")
+        self._status_lbl.setText(t("ocr.msg_ai_running"))
         worker = OcrCleanupWorker(
             raw,
             base_url=self._config.ollama_base_url,
@@ -1232,24 +1256,24 @@ class OcrStudioWidget(QWidget):
             self._diff_btn.setVisible(has_raw and changed > 0)
             if changed > 0 and total > 0:
                 self._status_lbl.setText(
-                    f"Türkçe yazım toparlandı ({changed}/{total} satır güncellendi)."
+                    t("ocr.msg_ai_done_diff", changed=changed, total=total)
                 )
             else:
-                self._status_lbl.setText("Türkçe yazım yerel AI ile toparlandı.")
+                self._status_lbl.setText(t("ocr.msg_ai_done"))
         else:
-            self._status_lbl.setText("AI düzenleme boş döndü; ham metin korundu.")
+            self._status_lbl.setText(t("ocr.msg_ai_empty"))
 
     def _on_cleanup_error(self, err: str) -> None:
         self._ai_cleanup_btn.setEnabled(True)
         self._sync_cancel_button(exclude=self._cleanup_worker)
-        self._status_lbl.setText(f"AI toparlama hatası: {err}")
+        self._status_lbl.setText(t("ocr.msg_ai_err", err=err))
 
     def _revert_raw_text(self) -> None:
         if self._raw_ocr_text is not None:
             self._text_edit.setPlainText(self._raw_ocr_text)
             self._revert_raw_btn.setVisible(False)
             self._diff_btn.setVisible(False)
-            self._status_lbl.setText("Ham OCR metnine geri dönüldü.")
+            self._status_lbl.setText(t("ocr.msg_reverted"))
 
     def _show_cleanup_diff(self) -> None:
         if self._raw_ocr_text is None:
@@ -1258,6 +1282,12 @@ class OcrStudioWidget(QWidget):
         after_lines = self._text_edit.toPlainText().splitlines()
         diff_lines = list(difflib.ndiff(before_lines, after_lines))
 
+        is_light = str(self._config.theme).lower() == "light"
+        del_bg = "rgba(220,38,38,0.14)" if is_light else "rgba(239,68,68,0.18)"
+        del_fg = "#991b1b" if is_light else "#fca5a5"
+        add_bg = "rgba(22,163,74,0.14)" if is_light else "rgba(34,197,94,0.18)"
+        add_fg = "#166534" if is_light else "#86efac"
+
         html_rows: list[str] = []
         for ln in diff_lines:
             if ln.startswith("? "):
@@ -1265,19 +1295,19 @@ class OcrStudioWidget(QWidget):
             esc = _html.escape(ln[2:]) or "&nbsp;"
             if ln.startswith("- "):
                 html_rows.append(
-                    f'<div style="background:rgba(239,68,68,0.18);color:#fca5a5;'
+                    f'<div style="background:{del_bg};color:{del_fg};'
                     f'padding:2px 6px;">- {esc}</div>'
                 )
             elif ln.startswith("+ "):
                 html_rows.append(
-                    f'<div style="background:rgba(34,197,94,0.18);color:#86efac;'
+                    f'<div style="background:{add_bg};color:{add_fg};'
                     f'padding:2px 6px;">+ {esc}</div>'
                 )
             else:
                 html_rows.append(f'<div style="padding:2px 6px;opacity:0.75;">&nbsp; {esc}</div>')
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("AI Yazım Düzeltme Farkı (Ham → Toparlanmış)")
+        dlg.setWindowTitle(f"AI {t('ocr.diff')}")
         dlg.resize(620, 440)
         lay = QVBoxLayout(dlg)
         browser = QTextBrowser(dlg)
@@ -1307,34 +1337,32 @@ class OcrStudioWidget(QWidget):
                 self._update_preview_pixmap(reset_fit=False, clear_marks=False)
         elif pil_image is not None:
             self.load_image(
-                pil_image, label=label or "Ekran Yakalama", auto_extract=False
+                pil_image, label=label or t("notify.screen_ocr_label"), auto_extract=False
             )
         self._text_edit.setPlainText(text)
         self._status_lbl.setText(
-            "Metin çıkarıldı ve panoya kopyalandı."
-            if text.strip()
-            else "Seçilen alanda metin bulunamadı."
+            t("notify.ocr_copied_toast") if text.strip() else t("ocr.msg_ext_empty")
         )
 
     def _update_text_stats(self) -> None:
         txt = self._text_edit.toPlainText()
         lines = len(txt.splitlines()) if txt else 0
-        self._stats_lbl.setText(f"{lines} satır • {len(txt)} karakter")
+        self._stats_lbl.setText(t("ocr.stats_fmt", lines=lines, chars=len(txt)))
 
     def _copy_text_to_clipboard(self) -> None:
         txt = self._text_edit.toPlainText()
         if not txt.strip():
-            self._status_lbl.setText("Kopyalanacak metin yok.")
+            self._status_lbl.setText(t("ocr.msg_copy_empty"))
             return
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(txt)
-        self._status_lbl.setText("Metin panoya kopyalandı.")
+        self._status_lbl.setText(t("ocr.msg_copied"))
 
     def _save_as_txt(self) -> None:
         txt = self._text_edit.toPlainText()
         if not txt.strip():
-            self._status_lbl.setText("Kaydedilecek metin yok.")
+            self._status_lbl.setText(t("ocr.msg_save_empty"))
             return
         suggested = (
             str(self._current_file.with_suffix(".txt"))
@@ -1342,19 +1370,19 @@ class OcrStudioWidget(QWidget):
             else "ocr_metin.txt"
         )
         out_str, _ = QFileDialog.getSaveFileName(
-            self, "Metni Kaydet", suggested, "Metin Dosyası (*.txt)"
+            self, t("ocr.dialog_save_txt"), suggested, t("ocr.dialog_filter_txt")
         )
         if not out_str:
             return
         try:
             Path(out_str).write_text(txt, encoding="utf-8")
-            self._status_lbl.setText(f"Kaydedildi: {Path(out_str).name}")
+            self._status_lbl.setText(t("ocr.msg_saved", name=Path(out_str).name))
         except OSError as exc:
-            self._status_lbl.setText(f"Kaydetme hatası: {exc}")
+            self._status_lbl.setText(t("ocr.msg_save_err", err=exc))
 
     def _save_as_searchable_pdf(self) -> None:
         if self._current_file is None and self._base_pil is None and self._current_pil is None:
-            self._status_lbl.setText("Önce bir görsel veya PDF yükleyin.")
+            self._status_lbl.setText(t("ocr.msg_load_first"))
             return
         suggested = (
             str(self._current_file.with_name(f"{self._current_file.stem}_ocr.pdf"))
@@ -1362,14 +1390,14 @@ class OcrStudioWidget(QWidget):
             else "ocr_aranabilir.pdf"
         )
         out_str, _ = QFileDialog.getSaveFileName(
-            self, "Aranabilir PDF Kaydet", suggested, "PDF Belgesi (*.pdf)"
+            self, t("ocr.dialog_save_pdf"), suggested, t("dialog.filter_pdf")
         )
         if not out_str:
             return
         self._stop_pdf_worker()
         self._save_pdf_btn.setEnabled(False)
         self._cancel_ocr_btn.setVisible(True)
-        self._status_lbl.setText("Aranabilir PDF hazırlanıyor...")
+        self._status_lbl.setText(t("ocr.msg_spdf_running"))
         opts = self._current_ocr_options()
         worker = SearchablePdfWorker(
             dst_path=Path(out_str),
@@ -1386,15 +1414,15 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_pdf_progress(self, pct: int) -> None:
-        self._status_lbl.setText(f"Aranabilir PDF hazırlanıyor... (%{pct})")
+        self._status_lbl.setText(t("ocr.msg_spdf_pct", pct=pct))
 
     def _on_pdf_finished(self, ok: bool, msg: str) -> None:
         self._save_pdf_btn.setEnabled(True)
         self._sync_cancel_button(exclude=self._pdf_worker)
         if ok:
-            self._status_lbl.setText(f"Aranabilir PDF kaydedildi: {msg}")
+            self._status_lbl.setText(t("ocr.msg_spdf_saved", name=msg))
         else:
-            self._status_lbl.setText(f"PDF hatası: {msg}")
+            self._status_lbl.setText(t("ocr.msg_pdf_err", err=msg))
 
     def _restore_action_buttons(self) -> None:
         self._extract_btn.setEnabled(True)
@@ -1420,7 +1448,7 @@ class OcrStudioWidget(QWidget):
         self._preview_box.set_processing_region(None)
         self._restore_action_buttons()
         self._cancel_ocr_btn.setVisible(False)
-        self._status_lbl.setText("OCR / AI işlemi iptal edildi.")
+        self._status_lbl.setText(t("ocr.msg_cancelled"))
 
     def clear(self) -> None:
         self._stop_worker()
@@ -1440,9 +1468,7 @@ class OcrStudioWidget(QWidget):
         self._preview_box.set_preview(None, "")
         self._text_edit.clear()
         self._restore_action_buttons()
-        self._status_lbl.setText(
-            "Hazır — görsel yükleyin ve istediğiniz alanın etrafına kutu çizin."
-        )
+        self._status_lbl.setText(t("ocr.msg_ready"))
 
     def _stop_worker(self) -> None:
         self._retire_worker("_worker", wait_ms=1500)

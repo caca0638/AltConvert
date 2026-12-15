@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from altconvert import __version__
 from altconvert.config import APP_NAME
+from altconvert.i18n import t
 from altconvert.logging_setup import get_logger
 
 if TYPE_CHECKING:
@@ -24,6 +25,9 @@ ERROR_ALREADY_EXISTS = 183
 MAIN_WINDOW_TITLE = f"{APP_NAME} v{__version__}"
 CLI_COMMANDS = {
     "convert",
+    "pdf-tools",
+    "image-tools",
+    "pipeline",
     "engines",
     "formats",
     "doctor",
@@ -88,6 +92,7 @@ class AltConvertApp:
         from altconvert.ui.main_window import MainWindow
         from altconvert.ui.radial_menu import RadialMenu
         from altconvert.ui.tray import AltConvertTray, set_windows_startup
+        from altconvert.watch_folder import WatchFolderService
 
         self.config = AppConfig.load()
         if self.config.start_with_windows:
@@ -98,8 +103,20 @@ class AltConvertApp:
         self.menu = RadialMenu()
         self.menu.set_theme(self.config.theme)
 
+        self.watch_service = WatchFolderService(self.config, self.registry)
         self.main_window = MainWindow(self.config, self.registry)
+        self.main_window._tools_page.set_watch_service(self.watch_service)
         self.tray = AltConvertTray(self.config, self.registry)
+        self.watch_service.file_converted.connect(
+            lambda src, dst, rule: self.tray.notify(
+                f"{APP_NAME} ({rule})", f"{Path(src).name} → {Path(dst).name}"
+            )
+        )
+        self.watch_service.file_failed.connect(
+            lambda src, err, rule: self.tray.notify(
+                f"{APP_NAME} ({rule})", f"{Path(src).name}: {err}", error=True
+            )
+        )
         self.watcher = GlobalAltWatcher(
             hold_ms=self.config.alt_hold_ms,
             include_right_alt=self.config.include_right_alt,
@@ -174,6 +191,7 @@ class AltConvertApp:
 
                 QTimer.singleShot(250, self.main_window.show_onboarding_dialog)
         self.watcher.start()
+        self.watch_service.start()
 
     def _on_ipc_files_received(self, paths: list) -> None:
         from altconvert.detector import filter_existing_files
@@ -202,11 +220,7 @@ class AltConvertApp:
     def _on_minimized_to_tray(self) -> None:
         if not self._tray_hint_shown:
             self._tray_hint_shown = True
-            self.tray.notify(
-                APP_NAME,
-                "AltConvert sistem tepsisinde çalışıyor — Explorer'da "
-                "Sol Alt ile dönüştürebilirsiniz.",
-            )
+            self.tray.notify(APP_NAME, t("notify.minimized_tray"))
 
     def _on_alt_held(self) -> None:
         from PySide6.QtGui import QCursor
@@ -226,14 +240,11 @@ class AltConvertApp:
             max_slices=self.config.radial_slices_count,
         )
         if not slices:
-            self.tray.notify(
-                APP_NAME,
-                "Seçili dosya(lar) için ortak dönüşüm formatı bulunamadı.",
-            )
+            self.tray.notify(APP_NAME, t("notify.no_common_format"))
             return
 
         self._active_files = files
-        label = files[0].name if len(files) == 1 else f"{len(files)} dosya"
+        label = files[0].name if len(files) == 1 else t("notify.files_count", count=len(files))
         self.menu.show_at(QCursor.pos(), slices, center_label=label)
 
     def _on_alt_released(self) -> None:
@@ -400,21 +411,21 @@ class AltConvertApp:
             keep_controls_active=still_running,
         )
         if first_out is not None and first_out.is_file():
-            src_label = pairs[0][0] if pairs else "Web Linki"
+            src_label = pairs[0][0] if pairs else t("notify.web_link")
             self.main_window._preview_panel.show_output(first_out, source_label=src_label)
 
         ext_upper = target_ext.upper()
         if ok_count > 0 and err_count == 0:
             names = ", ".join(dst.name for _, dst in pairs[:2])
-            self.tray.notify(f"Web {ext_upper} Hazır", names)
+            self.tray.notify(t("notify.web_ready_title", ext=ext_upper), names)
         elif ok_count > 0 and err_count > 0:
             self.tray.notify(
-                "Kısmen Tamamlandı",
-                f"{ok_count} link çevrildi, {err_count} hatalı: {err_msg}",
+                t("notify.partial_title"),
+                t("notify.web_partial_body", ok=ok_count, err=err_count, detail=err_msg),
                 error=True,
             )
         elif err_count > 0:
-            self.tray.notify(f"Web {ext_upper} Hatası", err_msg, error=True)
+            self.tray.notify(t("notify.web_err_title", ext=ext_upper), err_msg, error=True)
 
     def _on_batch_done(self, result: BatchResult, worker: ConversionWorker) -> None:
         if worker in self._workers:
@@ -459,15 +470,15 @@ class AltConvertApp:
         if ok_count > 0 and err_count == 0:
             names = ", ".join(p.name for p in result.succeeded[:2])
             extra = f" (+{ok_count - 2})" if ok_count > 2 else ""
-            self.tray.notify("Dönüşüm Tamamlandı", f"{names}{extra}")
+            self.tray.notify(t("notify.done_title"), f"{names}{extra}")
         elif ok_count > 0 and err_count > 0:
             self.tray.notify(
-                "Kısmen Tamlandı",
-                f"{ok_count} başarılı, {err_count} hatalı: {err_msg}",
+                t("notify.partial_title"),
+                t("notify.batch_partial_body", ok=ok_count, err=err_count, detail=err_msg),
                 error=True,
             )
         elif err_count > 0:
-            self.tray.notify("Dönüşüm Hatası", err_msg, error=True)
+            self.tray.notify(t("notify.err_title"), err_msg, error=True)
 
     def _copy_to_clipboard(self, text: str) -> None:
         from PySide6.QtWidgets import QApplication
@@ -489,20 +500,20 @@ class AltConvertApp:
         if cleaned:
             self._copy_to_clipboard(text)
             snippet = cleaned.replace("\n", " ")[:90]
-            self.tray.notify("Metin Panoya Kopyalandı", snippet)
+            self.tray.notify(t("notify.ocr_copied_title"), snippet)
         elif err_msg:
-            self.tray.notify("OCR Hatası", err_msg, error=True)
+            self.tray.notify(t("notify.ocr_err_title"), err_msg, error=True)
         else:
-            self.tray.notify("Metin Bulunamadı", "Seçili görselde okunabilir metin algılanamadı.")
+            self.tray.notify(t("notify.ocr_empty_title"), t("notify.ocr_empty_body"))
 
         self.main_window.set_ocr_result(
             text, pil_image=pil_image, src_path=src_path, label=label
         )
         self.main_window.set_clipboard_ocr_completed(bool(cleaned), err_msg=err_msg)
         if cleaned:
-            self.main_window.show_toast("Metin çıkarıldı ve panoya kopyalandı.", kind="success")
+            self.main_window.show_toast(t("notify.ocr_copied_toast"), kind="success")
         elif err_msg:
-            self.main_window.show_toast(f"OCR Hatası: {err_msg}", kind="error")
+            self.main_window.show_toast(t("notify.ocr_err_toast", err=err_msg), kind="error")
 
     def _trigger_screen_ocr_from_window(self) -> None:
         from PySide6.QtCore import QTimer
@@ -548,8 +559,8 @@ class AltConvertApp:
             if prev_w.isRunning():
                 prev_w.request_cancel()
 
-        self.tray.notify("Ekran OCR", "Seçilen alandaki metin okunuyor...")
-        self.main_window._progress_lbl.setText("Ekran yakalama metni okunuyor...")
+        self.tray.notify(t("notify.screen_ocr_title"), t("notify.screen_ocr_reading"))
+        self.main_window._progress_lbl.setText(t("notify.screen_ocr_reading"))
 
         worker = OcrExtractWorker(
             registry=self.registry,
@@ -577,11 +588,11 @@ class AltConvertApp:
 
     def _on_screen_ocr_done(self, text: str, pil_img) -> None:
         self._handle_clipboard_ocr_result(
-            text, pil_image=pil_img, label="Ekran Yakalama"
+            text, pil_image=pil_img, label=t("notify.screen_ocr_label")
         )
 
     def _on_screen_ocr_error(self, err: str) -> None:
-        self.tray.notify("Ekran OCR Hatası", err, error=True)
+        self.tray.notify(t("notify.screen_ocr_err_title"), err, error=True)
         self.main_window.set_clipboard_ocr_completed(False, err_msg=err)
 
     def _on_settings_changed(self) -> None:
@@ -609,7 +620,10 @@ class AltConvertApp:
             for e in self.registry.all_engines()
             if self.registry.is_available(e.id)
         ]
-        self.tray.notify("Motorlar Tarandı", "Hazır: " + ", ".join(ready))
+        self.tray.notify(
+            t("notify.engines_scanned_title"),
+            t("notify.engines_ready_list", engines=", ".join(ready)),
+        )
 
     def _on_quit(self) -> None:
         if self._quitting:
@@ -620,6 +634,7 @@ class AltConvertApp:
 
         self._quitting = True
         self.watcher.stop()
+        self.watch_service.stop()
         self.ipc_server.close()
         if self._screen_overlay is not None:
             try:
@@ -681,10 +696,13 @@ def main() -> int:
             [], action="activate", retries=4, retry_delay_ms=120
         ):
             if not _bring_existing_window_to_front():
+                from altconvert.config import AppConfig
+                from altconvert.i18n import set_language
+
+                set_language(AppConfig.load().ui_language)
                 ctypes.windll.user32.MessageBoxW(
                     0,
-                    "AltConvert zaten sistem tepsisinde çalışıyor. "
-                    "Sağ alt köşedeki ikona çift tıklayın.",
+                    t("notify.already_running"),
                     APP_NAME,
                     0x40,
                 )

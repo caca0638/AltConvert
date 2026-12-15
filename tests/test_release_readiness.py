@@ -334,3 +334,157 @@ def test_no_personal_email_or_local_paths_in_repo() -> None:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for needle in forbidden:
             assert needle.lower() not in text.lower(), f"Forbidden PII/secret {needle!r} in {path}"
+
+
+def test_ui_consistency_shortcuts_dnd_and_all_tabs_i18n(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    """Verify Ctrl+1..6 visual order, Tools DnD routing, theme propagation, and 3-lang UI."""
+    import subprocess
+    import sys
+
+    import pymupdf
+    from PIL import Image
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent, QKeySequence
+
+    save_calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        AppConfig, "save", lambda self: save_calls.append((self.ui_language, self.theme))
+    )
+
+    cfg = AppConfig(ui_language="en", theme="light")
+    reg = create_default_registry()
+    win = MainWindow(cfg, reg)
+    settings_emits: list[bool] = []
+    win.settings_changed.connect(lambda: settings_emits.append(True))
+    try:
+        # 1. Ctrl+1..6 match visual sidebar order: Convert, OCR, Tools, History, Settings, Engines
+        sc_map = {
+            sc.key().toString(QKeySequence.SequenceFormat.PortableText): sc
+            for sc in win._shortcuts
+        }
+        expected_order = [
+            ("Ctrl+1", win.TAB_CONVERT),
+            ("Ctrl+2", win.TAB_OCR),
+            ("Ctrl+3", win.TAB_TOOLS),
+            ("Ctrl+4", win.TAB_HISTORY),
+            ("Ctrl+5", win.TAB_SETTINGS),
+            ("Ctrl+6", win.TAB_ENGINES),
+        ]
+        for key, tab_idx in expected_order:
+            sc_map[key].activated.emit()
+            assert win._stack.currentIndex() == tab_idx, f"{key} did not select tab {tab_idx}"
+
+        # 2. Dropping a PDF or image while on TAB_TOOLS stays on TAB_TOOLS and populates Tools
+        sample_pdf = tmp_path / "doc.pdf"
+        doc = pymupdf.open()
+        doc.new_page()
+        doc.save(str(sample_pdf))
+        doc.close()
+
+        sample_img = tmp_path / "pic.png"
+        Image.new("RGB", (32, 32), "blue").save(sample_img)
+
+        win.switch_tab(win.TAB_TOOLS)
+        mime_pdf = QMimeData()
+        mime_pdf.setUrls([QUrl.fromLocalFile(str(sample_pdf))])
+        win.dropEvent(
+            QDropEvent(
+                QPointF(10, 10),
+                Qt.DropAction.CopyAction,
+                mime_pdf,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert win._stack.currentIndex() == win.TAB_TOOLS
+        assert win._tools_page._pdf_path == sample_pdf
+        assert win._tools_page._tabs.currentIndex() == 0
+
+        mime_img = QMimeData()
+        mime_img.setUrls([QUrl.fromLocalFile(str(sample_img))])
+        win.dropEvent(
+            QDropEvent(
+                QPointF(10, 10),
+                Qt.DropAction.CopyAction,
+                mime_img,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert win._stack.currentIndex() == win.TAB_TOOLS
+        assert win._tools_page._tabs.currentIndex() == 1
+        assert sample_img in win._tools_page._img_files
+
+        # 3. Live theme combo propagates to PreviewPanel, QueueTable, saves config & emits signal
+        assert win._preview_panel._theme == "light"
+        assert win._queue_table._theme == "light"
+        before_emits = len(settings_emits)
+        before_saves = len(save_calls)
+        win._theme_combo.setCurrentIndex(win._theme_combo.findData("dark"))
+        assert win._preview_panel._theme == "dark"
+        assert win._queue_table._theme == "dark"
+        assert len(settings_emits) == before_emits + 1
+        assert len(save_calls) == before_saves + 1
+
+        # 4. Live combo language switch updates Settings, OCR, Tools, Queue rows & summary stats
+        fail_img = tmp_path / "pic2.png"
+        Image.new("RGB", (16, 16), "red").save(fail_img)
+        win.add_to_queue([sample_img, fail_img])
+        win.update_queue_item_status(str(sample_img), "done")
+        win.update_queue_item_status(str(fail_img), "error")
+        out_img = tmp_path / "pic_small.webp"
+        out_img.write_bytes(b"x" * 10)
+        win._queue_table.set_row_output(str(sample_img), out_img)
+        win._preview_panel.show_pair(sample_img, out_img, src_size_override=100)
+        for lang, expected_settings, expected_ocr, expected_tools, expected_done, expected_sum in (
+            (
+                "tr",
+                "Ayarlar",
+                "Fotoğraftan Metin Çek (OCR)",
+                "Araçlar ve Otomasyon",
+                "Tamamlandı",
+                "1 başarılı, 1 başarısız",
+            ),
+            (
+                "en",
+                "Settings",
+                "Extract Text from Image (OCR)",
+                "Tools & Automation",
+                "Done",
+                "1 succeeded, 1 failed",
+            ),
+            (
+                "es",
+                "Ajustes",
+                "Extraer Texto de Imagen (OCR)",
+                "Herramientas y Automatización",
+                "Completado",
+                "1 completados, 1 fallidos",
+            ),
+        ):
+            win._lang_combo.setCurrentIndex(win._lang_combo.findData(lang))
+            assert win._settings_header_lbl.text() == expected_settings
+            assert win._ocr_page._header_lbl.text() == expected_ocr
+            assert win._tools_page._header_lbl.text() == expected_tools
+            assert win._s_c1_head.text() == t("settings.card_general")
+            assert win._tools_page._pipe_queue_btn.text() == t("tools.pipe_run_queue")
+            assert win._queue_table.item(0, 4).text() == expected_done
+            assert win._queue_table.get_summary_stats() == expected_sum
+        win._queue_table.clear_completed()
+        assert win._queue_table.rowCount() == 1
+
+        # 5. python -m altconvert --help works cleanly
+        res = subprocess.run(
+            [sys.executable, "-m", "altconvert", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0
+        assert "AltConvert" in res.stdout
+    finally:
+        set_language("tr")
+        win._ocr_page.shutdown()
+        win.close()

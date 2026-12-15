@@ -40,6 +40,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from altconvert.i18n import t
+
 
 def pil_to_qpixmap(img: Image.Image) -> QPixmap:
     """Convert any PIL Image cleanly into a Qt QPixmap."""
@@ -103,11 +105,7 @@ class _CanvasGraphicsView(QGraphicsView):
         self._processing_rect: QRect | None = None
         self._overlay_items: list[QGraphicsItem] = []
 
-        self._placeholder_lbl = QLabel(
-            "Fotoğraf veya PDF sürükle, seç\nveya Ctrl+V ile yapıştır\n\n"
-            "Görsel açıldığında istediğiniz kısmın\netrafına fareyle kutu çizerek metni çekin",
-            self,
-        )
+        self._placeholder_lbl = QLabel(t("ocr.canvas_placeholder"), self)
         self._placeholder_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._placeholder_lbl.setWordWrap(True)
         self._placeholder_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -605,29 +603,29 @@ class OcrImageCanvas(QFrame):
         _icon_btn_css = "QPushButton { padding: 4px 0px; font-weight: 700; }"
 
         bar = QHBoxLayout()
-        bar.setSpacing(4)
+        bar.setSpacing(3)
 
         self._zoom_out_btn = QPushButton("−", self)
-        self._zoom_out_btn.setFixedWidth(28)
+        self._zoom_out_btn.setFixedWidth(24)
         self._zoom_out_btn.setStyleSheet(_icon_btn_css)
-        self._zoom_out_btn.setToolTip("Uzaklaştır")
+        self._zoom_out_btn.setToolTip(t("ocr.tip_zoom_out"))
         self._zoom_out_btn.clicked.connect(lambda: self.view.step_zoom(1.0 / 1.25))
         bar.addWidget(self._zoom_out_btn)
 
         self._zoom_lbl = QLabel("%100", self)
-        self._zoom_lbl.setMinimumWidth(38)
+        self._zoom_lbl.setMinimumWidth(34)
         self._zoom_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._zoom_lbl.setProperty("muted", "true")
         bar.addWidget(self._zoom_lbl)
 
         self._zoom_in_btn = QPushButton("+", self)
-        self._zoom_in_btn.setFixedWidth(28)
+        self._zoom_in_btn.setFixedWidth(24)
         self._zoom_in_btn.setStyleSheet(_icon_btn_css)
-        self._zoom_in_btn.setToolTip("Yakınlaştır")
+        self._zoom_in_btn.setToolTip(t("ocr.tip_zoom_in"))
         self._zoom_in_btn.clicked.connect(lambda: self.view.step_zoom(1.25))
         bar.addWidget(self._zoom_in_btn)
 
-        self._fit_btn = QPushButton("Sığdır", self)
+        self._fit_btn = QPushButton(t("ocr.fit"), self)
         self._fit_btn.setStyleSheet(_compact_btn_css)
         self._fit_btn.clicked.connect(lambda: self.view.fit_to_view())
         bar.addWidget(self._fit_btn)
@@ -639,13 +637,13 @@ class OcrImageCanvas(QFrame):
 
         self._rot_left_btn = QPushButton("↺ 90°", self)
         self._rot_left_btn.setStyleSheet(_compact_btn_css)
-        self._rot_left_btn.setToolTip("90° Sola Döndür")
+        self._rot_left_btn.setToolTip(t("ocr.tip_rot_left"))
         self._rot_left_btn.clicked.connect(lambda: self.rotate_requested.emit(-90))
         bar.addWidget(self._rot_left_btn)
 
         self._rot_right_btn = QPushButton("↻ 90°", self)
         self._rot_right_btn.setStyleSheet(_compact_btn_css)
-        self._rot_right_btn.setToolTip("90° Sağa Döndür")
+        self._rot_right_btn.setToolTip(t("ocr.tip_rot_right"))
         self._rot_right_btn.clicked.connect(lambda: self.rotate_requested.emit(90))
         bar.addWidget(self._rot_right_btn)
         bar.addStretch(1)
@@ -653,14 +651,14 @@ class OcrImageCanvas(QFrame):
 
         bar_sub = QHBoxLayout()
         bar_sub.setSpacing(6)
-        self.show_preprocessed_check = QCheckBox("Ön İşleneni Göster", self)
+        self.show_preprocessed_check = QCheckBox(t("ocr.show_pre"), self)
         bar_sub.addWidget(self.show_preprocessed_check)
 
         bar_sub.addStretch(1)
 
-        self._clear_marks_btn = QPushButton("İzleri Temizle", self)
+        self._clear_marks_btn = QPushButton(t("ocr.clear_marks"), self)
         self._clear_marks_btn.setStyleSheet(_compact_btn_css)
-        self._clear_marks_btn.setToolTip("Çizili kutuları ve okundu işaretlerini temizle")
+        self._clear_marks_btn.setToolTip(t("ocr.tip_clear_marks"))
         self._clear_marks_btn.clicked.connect(self.clear_all_marks)
         bar_sub.addWidget(self._clear_marks_btn)
         lay.addLayout(bar_sub)
@@ -671,13 +669,15 @@ class OcrImageCanvas(QFrame):
         pdf_lay = QHBoxLayout(self._pdf_bar)
         pdf_lay.setContentsMargins(0, 2, 0, 0)
         pdf_lay.setSpacing(6)
-        self._prev_page_btn = QPushButton("◀ Önceki Sayfa", self._pdf_bar)
+        self._pdf_page_cur = 0
+        self._pdf_page_total = 0
+        self._prev_page_btn = QPushButton(t("ocr.prev_page"), self._pdf_bar)
         self._prev_page_btn.clicked.connect(lambda: self.page_change_requested.emit(-1))
         pdf_lay.addWidget(self._prev_page_btn)
-        self._page_lbl = QLabel("Sayfa 1 / 1", self._pdf_bar)
+        self._page_lbl = QLabel(t("ocr.page_of", current=1, total=1), self._pdf_bar)
         self._page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pdf_lay.addWidget(self._page_lbl, stretch=1)
-        self._next_page_btn = QPushButton("Sonraki Sayfa ▶", self._pdf_bar)
+        self._next_page_btn = QPushButton(t("ocr.next_page"), self._pdf_bar)
         self._next_page_btn.clicked.connect(lambda: self.page_change_requested.emit(1))
         pdf_lay.addWidget(self._next_page_btn)
         self._pdf_bar.setVisible(False)
@@ -714,8 +714,10 @@ class OcrImageCanvas(QFrame):
         if total_pages <= 0:
             self._pdf_bar.setVisible(False)
             return
+        self._pdf_page_cur = page_index
+        self._pdf_page_total = total_pages
         self._pdf_bar.setVisible(True)
-        self._page_lbl.setText(f"Sayfa {page_index + 1} / {total_pages}")
+        self._page_lbl.setText(t("ocr.page_of", current=page_index + 1, total=total_pages))
         self._prev_page_btn.setEnabled(page_index > 0)
         self._next_page_btn.setEnabled(page_index + 1 < total_pages)
 
@@ -736,6 +738,22 @@ class OcrImageCanvas(QFrame):
 
     def apply_theme(self, theme: str) -> None:
         self.view.apply_theme(theme)
+
+    def apply_language(self) -> None:
+        self.view._placeholder_lbl.setText(t("ocr.canvas_placeholder"))
+        self._zoom_out_btn.setToolTip(t("ocr.tip_zoom_out"))
+        self._zoom_in_btn.setToolTip(t("ocr.tip_zoom_in"))
+        self._rot_left_btn.setToolTip(t("ocr.tip_rot_left"))
+        self._rot_right_btn.setToolTip(t("ocr.tip_rot_right"))
+        self._fit_btn.setText(t("ocr.fit"))
+        self.show_preprocessed_check.setText(t("ocr.show_pre"))
+        self._clear_marks_btn.setText(t("ocr.clear_marks"))
+        self._clear_marks_btn.setToolTip(t("ocr.tip_clear_marks"))
+        self._prev_page_btn.setText(t("ocr.prev_page"))
+        self._next_page_btn.setText(t("ocr.next_page"))
+        total = max(1, self._pdf_page_total)
+        cur = min(total, self._pdf_page_cur + 1)
+        self._page_lbl.setText(t("ocr.page_of", current=cur, total=total))
 
     def clear_all_marks(self) -> None:
         self.view.clear_all_marks()

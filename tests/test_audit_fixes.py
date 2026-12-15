@@ -40,7 +40,6 @@ from altconvert.ui.ocr_tab import OcrStudioWidget
 from altconvert.ui.preview import PreviewPanel
 from altconvert.ui.queue_table import ConversionQueueTable
 from altconvert.ui.screen_ocr import ScreenCaptureOverlay
-from altconvert.ui.tray import SettingsDialog
 from altconvert.worker import ConversionWorker
 
 
@@ -457,13 +456,18 @@ def test_ui_fixes_scroll_preview_ocr_tab_overlay_queue_and_settings(
     overlay.close()
     assert cancelled == [True]
 
-    # 4. SettingsDialog persists output_mode="subfolder" when subfolder checkbox enabled
-    dlg = SettingsDialog(cfg, reg)
-    dlg.subfolder_check.setChecked(True)
-    with patch("altconvert.ui.tray.set_windows_startup"):
-        updated = dlg.apply_to_config()
-    assert updated.output_mode == "subfolder"
-    assert updated.output_to_subfolder is True
+    # 4. MainWindow Settings tab persists output_mode="subfolder" & output_to_subfolder=True
+    win = MainWindow(cfg, reg)
+    try:
+        sub_idx = win._output_mode_combo.findData("subfolder")
+        assert sub_idx >= 0
+        win._output_mode_combo.setCurrentIndex(sub_idx)
+        win._save_settings()
+        assert cfg.output_mode == "subfolder"
+        assert cfg.output_to_subfolder is True
+    finally:
+        win._ocr_page.shutdown()
+        win.close()
 
     # 5. ConversionQueueTable standalone PDF smart target check
     qtbl = ConversionQueueTable()

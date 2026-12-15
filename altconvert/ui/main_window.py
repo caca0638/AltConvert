@@ -79,6 +79,7 @@ from altconvert.ui.theme import (
     get_palette,
 )
 from altconvert.ui.toast import InAppToast
+from altconvert.ui.tools_tab import ToolsHubWidget
 
 
 def _format_bytes(size: int) -> str:
@@ -176,11 +177,11 @@ class _DropZoneFrame(QFrame):
         self._lay.addWidget(self.sub_lbl)
 
     def apply_language(self) -> None:
+        self.sub_lbl.setText(t("convert.drop_hint"))
         if self._compact:
             self.title_lbl.setText(t("convert.drop_compact"))
         else:
             self.title_lbl.setText(t("convert.drop_title"))
-            self.sub_lbl.setText(t("convert.drop_hint"))
 
     def set_compact(self, compact: bool) -> None:
         if self._compact == compact:
@@ -238,6 +239,7 @@ class MainWindow(QMainWindow):
     TAB_HISTORY = 2
     TAB_SETTINGS = 3
     TAB_ENGINES = 4
+    TAB_TOOLS = 5
 
     def __init__(
         self,
@@ -279,6 +281,15 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._build_history_page())
         self._stack.addWidget(self._build_settings_page())
         self._stack.addWidget(self._build_engines_page())
+        self._tools_page = ToolsHubWidget(
+            self._config,
+            self._registry,
+            queue_provider=lambda: list(self._files),
+            parent=self,
+        )
+        self._tools_page.toast_requested.connect(self._on_tools_toast)
+        self._tools_page.history_updated.connect(self.reload_history)
+        self._stack.addWidget(self._tools_page)
         outer.addWidget(self._stack, stretch=1)
 
         self._nav_buttons: list[QPushButton] = [
@@ -287,8 +298,9 @@ class MainWindow(QMainWindow):
             self._nav_history_btn,
             self._nav_settings_btn,
             self._nav_engines_btn,
+            self._nav_tools_btn,
         ]
-        self._nav_icon_names = ["convert", "ocr", "history", "settings", "engines"]
+        self._nav_icon_names = ["convert", "ocr", "history", "settings", "engines", "tools"]
         self._toast = InAppToast(self)
         self._setup_shortcuts()
         self.switch_tab(self.TAB_CONVERT)
@@ -305,9 +317,10 @@ class MainWindow(QMainWindow):
             ("Ctrl+L", self._focus_url_input),
             ("Ctrl+1", lambda: self.switch_tab(self.TAB_CONVERT)),
             ("Ctrl+2", lambda: self.switch_tab(self.TAB_OCR)),
-            ("Ctrl+3", lambda: self.switch_tab(self.TAB_HISTORY)),
-            ("Ctrl+4", lambda: self.switch_tab(self.TAB_SETTINGS)),
-            ("Ctrl+5", lambda: self.switch_tab(self.TAB_ENGINES)),
+            ("Ctrl+3", lambda: self.switch_tab(self.TAB_TOOLS)),
+            ("Ctrl+4", lambda: self.switch_tab(self.TAB_HISTORY)),
+            ("Ctrl+5", lambda: self.switch_tab(self.TAB_SETTINGS)),
+            ("Ctrl+6", lambda: self.switch_tab(self.TAB_ENGINES)),
             ("Ctrl+,", lambda: self.switch_tab(self.TAB_SETTINGS)),
             ("F5", self._on_rescan_clicked),
         ]
@@ -333,9 +346,14 @@ class MainWindow(QMainWindow):
             self._brand_sub_lbl.setText(f"{t('app.subtitle')} • v{__version__}")
         self._nav_convert_btn.setText(t("nav.convert"))
         self._nav_ocr_btn.setText(t("nav.ocr"))
+        self._nav_tools_btn.setText(t("nav.tools"))
         self._nav_history_btn.setText(t("nav.history"))
         self._nav_settings_btn.setText(t("nav.settings"))
         self._nav_engines_btn.setText(t("nav.engines"))
+        if hasattr(self, "_ocr_page"):
+            self._ocr_page.apply_language()
+        if hasattr(self, "_tools_page"):
+            self._tools_page.apply_language()
         if hasattr(self, "_quit_btn"):
             self._quit_btn.setText(t("tray.quit"))
         if hasattr(self, "_convert_header_lbl"):
@@ -399,7 +417,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_engines_lay"):
             self.refresh_engine_cards()
         if hasattr(self, "_settings_save_btn"):
-            self._settings_save_btn.setText(t("settings.save"))
+            self._apply_settings_language()
         if hasattr(self, "_about_lbl"):
             self._about_lbl.setText(
                 t(
@@ -410,8 +428,12 @@ class MainWindow(QMainWindow):
                     license=__license__,
                 )
             )
-        if not self._files and hasattr(self, "_targets_hint"):
-            self._targets_hint.setText(t("convert.targets_empty"))
+        self._refresh_shortcut_labels_sidebar()
+        self._refresh_snip_tooltip()
+        if hasattr(self, "_targets_grid"):
+            self._rebuild_target_buttons()
+        if hasattr(self, "_history_list") and hasattr(self, "_history_entries"):
+            self._apply_history_filter()
         self._refresh_shortcut_labels_sidebar()
 
     def _build_sidebar(self) -> QWidget:
@@ -433,6 +455,7 @@ class MainWindow(QMainWindow):
 
         self._nav_convert_btn = self._make_nav_btn("Dönüştür", self.TAB_CONVERT, side)
         self._nav_ocr_btn = self._make_nav_btn("Metin Çek (OCR)", self.TAB_OCR, side)
+        self._nav_tools_btn = self._make_nav_btn("Araçlar", self.TAB_TOOLS, side)
         self._nav_history_btn = self._make_nav_btn("Geçmiş", self.TAB_HISTORY, side)
         self._nav_settings_btn = self._make_nav_btn("Ayarlar", self.TAB_SETTINGS, side)
         self._nav_engines_btn = self._make_nav_btn("Motorlar", self.TAB_ENGINES, side)
@@ -440,6 +463,7 @@ class MainWindow(QMainWindow):
         for btn in (
             self._nav_convert_btn,
             self._nav_ocr_btn,
+            self._nav_tools_btn,
             self._nav_history_btn,
             self._nav_settings_btn,
             self._nav_engines_btn,
@@ -497,7 +521,7 @@ class MainWindow(QMainWindow):
     def _build_convert_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(14)
 
         head_row = QHBoxLayout()
@@ -664,9 +688,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_snip_btn"):
             hk = self._config.screen_ocr_hotkey
             hk_note = f" ({hk})" if hk and hk != "none" else ""
-            self._snip_btn.setToolTip(
-                f"Ekranın bir bölgesini seçip metni panoya kopyala{hk_note}"
-            )
+            self._snip_btn.setToolTip(t("convert.snip_tip", hk=hk_note))
 
     def _default_target_hint(self) -> str:
         return self._config.pinned_targets[0] if self._config.pinned_targets else "pdf"
@@ -685,7 +707,7 @@ class MainWindow(QMainWindow):
         cb = QApplication.clipboard()
         raw = cb.text().strip() if cb is not None else ""
         if not raw:
-            self._progress_lbl.setText("Panoda metin veya internet linki bulunamadı.")
+            self._progress_lbl.setText(t("url.clip_empty"))
             return
         try:
             urls = parse_url_inputs(raw)
@@ -693,10 +715,10 @@ class MainWindow(QMainWindow):
             self._progress_lbl.setText(str(exc))
             return
         if not urls:
-            self._progress_lbl.setText("Panodaki metin geçerli bir http/https linki değil.")
+            self._progress_lbl.setText(t("url.clip_invalid"))
             return
         self._url_input.setText(" ".join(urls))
-        self._progress_lbl.setText(f"Panodan {len(urls)} link alındı.")
+        self._progress_lbl.setText(t("url.clip_pasted", count=len(urls)))
 
     def _on_urls_dropped(self, urls_obj: object) -> None:
         urls = [str(u) for u in urls_obj] if isinstance(urls_obj, list) else []
@@ -705,9 +727,7 @@ class MainWindow(QMainWindow):
         existing = self._url_input.text().strip()
         combined = f"{existing} {' '.join(urls)}".strip() if existing else " ".join(urls)
         self._url_input.setText(combined)
-        self._progress_lbl.setText(
-            f"{len(urls)} link eklendi — kaydetmek için 'PDF Yap...' veya 'MP3 Yap...' seçin."
-        )
+        self._progress_lbl.setText(t("url.dropped", count=len(urls)))
 
     def _emit_url_to_pdf(self) -> None:
         self._emit_url_conversion("pdf")
@@ -719,33 +739,31 @@ class MainWindow(QMainWindow):
         ext = target_ext.lower().lstrip(".")
         raw = self._url_input.text().strip()
         if not raw:
-            self._progress_lbl.setText("Lütfen önce bir internet linki (https://...) girin.")
+            self._progress_lbl.setText(t("url.empty_input"))
             return
         try:
             urls = parse_url_inputs(raw)
         except ConversionError as exc:
-            self._progress_lbl.setText(f"Hata: {exc}")
+            self._progress_lbl.setText(t("url.err_generic", err=exc))
             return
         if not urls:
-            self._progress_lbl.setText("Geçerli bir internet linki bulunamadı.")
+            self._progress_lbl.setText(t("url.none_valid"))
             return
 
         if ext == "mp3":
             if not self._registry.is_available("web_audio"):
                 self.install_engine_requested.emit("web_audio")
                 return
-            dialog_title = "Web Linkini MP3 Olarak Kaydet"
-            dialog_filter = "MP3 Ses Dosyası (*.mp3)"
-            dir_title = "MP3'lerin Kaydedileceği Klasörü Seç"
+            dialog_title = t("dialog.save_web_mp3")
+            dialog_filter = t("dialog.filter_mp3")
+            dir_title = t("dialog.pick_mp3_dir")
         else:
             if not self._registry.is_available("web_pdf"):
-                self._progress_lbl.setText(
-                    "Hata: Linkten PDF için Microsoft Edge veya Google Chrome gereklidir."
-                )
+                self._progress_lbl.setText(t("url.no_browser"))
                 return
-            dialog_title = "Web Sayfasını PDF Olarak Kaydet"
-            dialog_filter = "PDF Belgesi (*.pdf)"
-            dir_title = "PDF'lerin Kaydedileceği Klasörü Seç"
+            dialog_title = t("dialog.save_web_pdf")
+            dialog_filter = t("dialog.filter_pdf")
+            dir_title = t("dialog.pick_pdf_dir")
 
         base_dir = self._default_url_save_dir()
         if len(urls) == 1:
@@ -773,15 +791,15 @@ class MainWindow(QMainWindow):
 
     def _pick_files_dialog(self) -> None:
         supported_globs = " ".join(f"*.{ext}" for ext in sorted(CONVERSION_RULES.keys()))
-        file_filter = f"Desteklenen Dosyalar ({supported_globs});;Tüm Dosyalar (*)"
+        file_filter = t("dialog.filter_supported", globs=supported_globs)
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Dönüştürülecek Dosyaları Seç", filter=file_filter
+            self, t("dialog.pick_files"), filter=file_filter
         )
         if paths:
             self._on_files_added(filter_existing_files(paths))
 
     def _pick_folder_dialog(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Dosyaların Alınacağı Klasörü Seç")
+        folder = QFileDialog.getExistingDirectory(self, t("dialog.pick_folder"))
         if folder:
             children = [str(p) for p in sorted(Path(folder).iterdir()) if p.is_file()]
             local_files = filter_existing_files(children)
@@ -793,11 +811,10 @@ class MainWindow(QMainWindow):
                 self._on_files_added(supported)
             if skipped > 0:
                 self._progress_lbl.setText(
-                    f"{len(supported)} desteklenen dosya eklendi "
-                    f"({skipped} desteklenmeyen atlandı)."
+                    t("convert.folder_partial", ok=len(supported), skipped=skipped)
                 )
             elif not supported:
-                self._progress_lbl.setText("Seçilen klasörde desteklenen dosya bulunamadı.")
+                self._progress_lbl.setText(t("convert.folder_none"))
 
     def _on_files_added(self, new_files: list[Path]) -> None:
         self._queue_table.add_files(new_files, default_target=self._default_target_hint())
@@ -835,25 +852,12 @@ class MainWindow(QMainWindow):
         self.batch_queue_requested.emit(files, overrides)
 
     def update_queue_item_status(self, src_path: str, status: str, pct: int = 0) -> None:
-        running_label = f"İşleniyor (%{pct})" if pct > 0 else "İşleniyor"
-        status_map = {
-            "running": running_label,
-            "Dönüştürülüyor": running_label,
-            "done": "Tamamlandı",
-            "Tamamlandı": "Tamamlandı",
-            "error": "Hata",
-            "Başarısız": "Hata",
-            "cancelled": "İptal",
-            "İptal Edildi": "İptal",
-            "paused": "Duraklatıldı",
-            "Duraklatıldı": "Duraklatıldı",
-        }
-        self._queue_table.update_status_by_path(src_path, status_map.get(status, status))
+        self._queue_table.update_status_by_path(src_path, status, pct=pct)
 
     def set_paused_state(self, paused: bool) -> None:
-        self._pause_btn.setText("Devam Et" if paused else "Duraklat")
+        self._pause_btn.setText(t("convert.resume") if paused else t("convert.pause"))
         if paused:
-            self._progress_lbl.setText("Duraklatıldı — devam etmek için 'Devam Et'e tıklayın")
+            self._progress_lbl.setText(t("convert.paused_msg"))
 
     def _clear_layout(self, layout) -> None:
         while layout.count():
@@ -892,7 +896,11 @@ class MainWindow(QMainWindow):
 
         self._targets_hint.setText(t("convert.targets_pick"))
         for idx, sl in enumerate(convert_and_merge):
-            text = sl.display_label if sl.enabled else f"{sl.display_label} (Kur)"
+            text = (
+                sl.display_label
+                if sl.enabled
+                else f"{sl.display_label} {t('convert.install_tag')}"
+            )
             btn = QPushButton(text, self._targets_host)
             btn.setToolTip(sl.tooltip)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -945,7 +953,9 @@ class MainWindow(QMainWindow):
         overall = int(((done + (sub_pct / 100.0)) / max(1, total)) * 100)
         overall = max(0, min(99 if done < total else 100, overall))
         self._progress_bar.setValue(overall)
-        self._progress_lbl.setText(f"Dönüştürülüyor ({done + 1}/{total}): {current_name}")
+        self._progress_lbl.setText(
+            t("convert.progress", done=done + 1, total=total, name=current_name)
+        )
 
     def show_toast(
         self,
@@ -978,7 +988,7 @@ class MainWindow(QMainWindow):
         if not keep_controls_active:
             self._cancel_btn.setVisible(False)
             self._pause_btn.setVisible(False)
-            self._pause_btn.setText("Duraklat")
+            self._pause_btn.setText(t("convert.pause"))
         self._progress_bar.setValue(100 if ok_count > 0 and err_count == 0 else 0)
         self._last_output_path = first_output
         self._open_out_btn.setVisible(first_output is not None)
@@ -989,20 +999,20 @@ class MainWindow(QMainWindow):
             src_sz = source_sizes.get(str(first_src)) if source_sizes else None
             self._preview_panel.show_pair(first_src, first_dst, src_size_override=src_sz)
         if err_count == 0 and ok_count > 0:
-            msg = f"Tamamlandı: {ok_count} dosya dönüştürüldü."
+            msg = t("convert.done_all", ok=ok_count)
             self._progress_lbl.setText(msg)
             self.show_toast(
                 msg,
                 kind="success",
-                action_text="Klasörü Aç" if first_output is not None else "",
+                action_text=t("convert.open_output") if first_output is not None else "",
                 action_callback=self._open_last_output if first_output is not None else None,
             )
         elif ok_count > 0:
-            msg = f"Kısmen tamamlandı: {ok_count} başarılı, {err_count} hatalı."
+            msg = t("convert.done_partial", ok=ok_count, err=err_count)
             self._progress_lbl.setText(msg)
             self.show_toast(msg, kind="warning")
         else:
-            msg = f"Hata: {err_msg or 'Dönüşüm başarısız.'}"
+            msg = f"{t('queue.status_error')}: {err_msg}"
             self._progress_lbl.setText(msg)
             self.show_toast(msg, kind="error")
         self.reload_history()
@@ -1010,17 +1020,17 @@ class MainWindow(QMainWindow):
     def set_clipboard_ocr_completed(self, found_text: bool, err_msg: str = "") -> None:
         self._cancel_btn.setVisible(False)
         self._pause_btn.setVisible(False)
-        self._pause_btn.setText("Duraklat")
+        self._pause_btn.setText(t("convert.pause"))
         self._open_out_btn.setVisible(False)
         if err_msg:
             self._progress_bar.setValue(0)
-            self._progress_lbl.setText(f"OCR Hatası: {err_msg}")
+            self._progress_lbl.setText(t("notify.ocr_err_toast", err=err_msg))
         elif found_text:
             self._progress_bar.setValue(100)
-            self._progress_lbl.setText("Metin çıkarıldı ve panoya kopyalandı.")
+            self._progress_lbl.setText(t("notify.ocr_copied_toast"))
         else:
             self._progress_bar.setValue(100)
-            self._progress_lbl.setText("Görselde okunabilir metin bulunamadı.")
+            self._progress_lbl.setText(t("ocr.msg_full_empty"))
 
     def set_ocr_result(
         self,
@@ -1043,7 +1053,7 @@ class MainWindow(QMainWindow):
     def _build_history_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
 
         top = QHBoxLayout()
@@ -1134,7 +1144,9 @@ class MainWindow(QMainWindow):
                 sz_note = ""
                 if entry.src_size > 0 and entry.dst_size > 0:
                     diff_pct = round(((entry.dst_size - entry.src_size) / entry.src_size) * 100)
-                    pct_tag = f", %{abs(diff_pct)} küçüldü" if diff_pct < 0 else ""
+                    pct_tag = (
+                        t("history.smaller_tag", pct=abs(diff_pct)) if diff_pct < 0 else ""
+                    )
                     sz_note = (
                         f" ({_format_bytes(entry.src_size)} → "
                         f"{_format_bytes(entry.dst_size)}{pct_tag})"
@@ -1162,10 +1174,10 @@ class MainWindow(QMainWindow):
     def _reveal_selected_history(self) -> None:
         dst = self._selected_history_dst()
         if dst is None:
-            self._history_status_lbl.setText("Seçili kaydın çıktı dosyası yok.")
+            self._history_status_lbl.setText(t("history.err_no_output"))
             return
         if not dst.exists() and not dst.parent.is_dir():
-            self._history_status_lbl.setText(f"Dosya artık mevcut değil: {dst.name}")
+            self._history_status_lbl.setText(t("history.err_missing", name=dst.name))
             return
         self._history_status_lbl.setText("")
         _reveal_in_explorer(dst)
@@ -1173,27 +1185,27 @@ class MainWindow(QMainWindow):
     def _open_selected_history(self) -> None:
         dst = self._selected_history_dst()
         if dst is None:
-            self._history_status_lbl.setText("Seçili kaydın çıktı dosyası yok.")
+            self._history_status_lbl.setText(t("history.err_no_output"))
             return
         if not dst.exists():
-            self._history_status_lbl.setText(f"Dosya silinmiş veya taşınmış: {dst.name}")
+            self._history_status_lbl.setText(t("history.err_moved", name=dst.name))
             return
         self._history_status_lbl.setText("")
         try:
             os.startfile(str(dst))
         except OSError as exc:
-            self._history_status_lbl.setText(f"Dosya açılamadı: {exc}")
+            self._history_status_lbl.setText(t("history.err_open", err=exc))
 
     # ------------------------------------------------------------------ Page 2: Settings
     def _build_settings_page(self) -> QWidget:
         outer = QWidget(self)
         outer_lay = QVBoxLayout(outer)
-        outer_lay.setContentsMargins(22, 20, 22, 20)
+        outer_lay.setContentsMargins(20, 18, 20, 18)
         outer_lay.setSpacing(12)
 
-        header = QLabel("Ayarlar", outer)
-        header.setStyleSheet("font-size: 18px; font-weight: 700;")
-        outer_lay.addWidget(header)
+        self._settings_header_lbl = QLabel(t("settings.title"), outer)
+        self._settings_header_lbl.setStyleSheet("font-size: 18px; font-weight: 700;")
+        outer_lay.addWidget(self._settings_header_lbl)
 
         scroll = QScrollArea(outer)
         scroll.setWidgetResizable(True)
@@ -1208,24 +1220,31 @@ class MainWindow(QMainWindow):
         f1.setContentsMargins(16, 14, 16, 14)
         f1.setSpacing(10)
 
+        self._s_c1_head = QLabel(t("settings.card_general"), c1)
+        self._s_c1_head.setStyleSheet("font-weight: 700; font-size: 13px;")
+        f1.addRow(self._s_c1_head)
+
         self._hold_spin = QSpinBox(c1)
         self._hold_spin.setRange(150, 1500)
         self._hold_spin.setSingleStep(50)
         self._hold_spin.setSuffix(" ms")
         self._hold_spin.setValue(self._config.alt_hold_ms)
-        f1.addRow("Alt basılı tutma süresi:", self._hold_spin)
+        self._s_hold_lbl = QLabel(t("settings.alt_hold"), c1)
+        f1.addRow(self._s_hold_lbl, self._hold_spin)
 
-        self._right_alt_check = QCheckBox("Sağ Alt (AltGr) tuşunu da dinle", c1)
+        self._right_alt_check = QCheckBox(t("settings.right_alt"), c1)
         self._right_alt_check.setChecked(self._config.include_right_alt)
         f1.addRow(self._right_alt_check)
 
         self._theme_combo = QComboBox(c1)
-        self._theme_combo.addItem("Koyu Tema", "dark")
-        self._theme_combo.addItem("Açık Tema", "light")
+        self._theme_combo.addItem(t("settings.theme_dark"), "dark")
+        self._theme_combo.addItem(t("settings.theme_light"), "light")
         t_idx = self._theme_combo.findData(self._config.theme)
         if t_idx >= 0:
             self._theme_combo.setCurrentIndex(t_idx)
-        f1.addRow("Görünüm teması:", self._theme_combo)
+        self._theme_combo.currentIndexChanged.connect(self._on_live_theme_changed)
+        self._s_theme_lbl = QLabel(t("settings.theme"), c1)
+        f1.addRow(self._s_theme_lbl, self._theme_combo)
 
         self._lang_combo = QComboBox(c1)
         self._lang_combo.addItem(t("settings.lang_auto"), "auto")
@@ -1235,39 +1254,42 @@ class MainWindow(QMainWindow):
         l_idx = self._lang_combo.findData(self._config.ui_language)
         if l_idx >= 0:
             self._lang_combo.setCurrentIndex(l_idx)
-        f1.addRow(t("settings.language"), self._lang_combo)
+        self._lang_combo.currentIndexChanged.connect(self._on_live_language_changed)
+        self._s_lang_lbl = QLabel(t("settings.language"), c1)
+        f1.addRow(self._s_lang_lbl, self._lang_combo)
 
-        self._minimize_tray_check = QCheckBox(
-            "Pencereyi kapatınca (X) sistem tepsisine küçült (Alt menüsü aktif kalır)", c1
-        )
+        self._minimize_tray_check = QCheckBox(t("settings.min_tray"), c1)
         self._minimize_tray_check.setChecked(self._config.minimize_to_tray_on_close)
         f1.addRow(self._minimize_tray_check)
 
         self._radial_count_spin = QSpinBox(c1)
         self._radial_count_spin.setRange(4, 12)
         self._radial_count_spin.setValue(self._config.radial_slices_count)
-        f1.addRow("Radyal menü dilim sayısı:", self._radial_count_spin)
+        self._s_radial_count_lbl = QLabel(t("settings.radial_count"), c1)
+        f1.addRow(self._s_radial_count_lbl, self._radial_count_spin)
 
         self._radial_pack_combo = QComboBox(c1)
-        self._radial_pack_combo.addItem("Varsayılan (Genel)", "default")
-        self._radial_pack_combo.addItem("Fotoğraf / Görsel", "photo")
-        self._radial_pack_combo.addItem("Ofis / Belge", "office")
-        self._radial_pack_combo.addItem("Medya / Video & Ses", "media")
+        self._radial_pack_combo.addItem(t("settings.pack_default"), "default")
+        self._radial_pack_combo.addItem(t("settings.pack_photo"), "photo")
+        self._radial_pack_combo.addItem(t("settings.pack_office"), "office")
+        self._radial_pack_combo.addItem(t("settings.pack_media"), "media")
         p_idx = self._radial_pack_combo.findData(self._config.radial_preset_pack)
         if p_idx >= 0:
             self._radial_pack_combo.setCurrentIndex(p_idx)
         self._radial_pack_combo.currentIndexChanged.connect(self._on_radial_pack_changed)
-        f1.addRow("Radyal profil paketi:", self._radial_pack_combo)
+        self._s_radial_pack_lbl = QLabel(t("settings.radial_pack"), c1)
+        f1.addRow(self._s_radial_pack_lbl, self._radial_pack_combo)
 
         self._screen_ocr_combo = QComboBox(c1)
-        self._screen_ocr_combo.addItem("Alt + Shift + T (Varsayılan)", "Alt+Shift+T")
+        self._screen_ocr_combo.addItem(t("settings.hk_default"), "Alt+Shift+T")
         self._screen_ocr_combo.addItem("Ctrl + Shift + T", "Ctrl+Shift+T")
         self._screen_ocr_combo.addItem("Ctrl + Alt + O", "Ctrl+Alt+O")
-        self._screen_ocr_combo.addItem("Devre Dışı", "none")
+        self._screen_ocr_combo.addItem(t("settings.hk_disabled"), "none")
         hk_idx = self._screen_ocr_combo.findData(self._config.screen_ocr_hotkey)
         if hk_idx >= 0:
             self._screen_ocr_combo.setCurrentIndex(hk_idx)
-        f1.addRow("Ekran metin yakalama kısayolu:", self._screen_ocr_combo)
+        self._s_screen_ocr_lbl = QLabel(t("settings.screen_ocr_hk"), c1)
+        f1.addRow(self._s_screen_ocr_lbl, self._screen_ocr_combo)
         lay.addWidget(c1)
 
         # Card 2: Output & Quality
@@ -1277,11 +1299,16 @@ class MainWindow(QMainWindow):
         f2.setContentsMargins(16, 14, 16, 14)
         f2.setSpacing(10)
 
+        self._s_c2_head = QLabel(t("settings.card_output"), c2)
+        self._s_c2_head.setStyleSheet("font-weight: 700; font-size: 13px;")
+        f2.addRow(self._s_c2_head)
+
         self._quality_spin = QSpinBox(c2)
         self._quality_spin.setRange(60, 100)
         self._quality_spin.setSuffix(" %")
         self._quality_spin.setValue(self._config.image_quality)
-        f2.addRow("JPG / WEBP kalitesi:", self._quality_spin)
+        self._s_quality_lbl = QLabel(t("settings.img_quality"), c2)
+        f2.addRow(self._s_quality_lbl, self._quality_spin)
 
         self._audio_bitrate_combo = QComboBox(c2)
         for br in ("128k", "192k", "256k", "320k"):
@@ -1289,7 +1316,8 @@ class MainWindow(QMainWindow):
         ab_idx = self._audio_bitrate_combo.findData(self._config.audio_bitrate)
         if ab_idx >= 0:
             self._audio_bitrate_combo.setCurrentIndex(ab_idx)
-        f2.addRow(t("settings.audio_bitrate"), self._audio_bitrate_combo)
+        self._s_audio_lbl = QLabel(t("settings.audio_bitrate"), c2)
+        f2.addRow(self._s_audio_lbl, self._audio_bitrate_combo)
 
         self._video_preset_combo = QComboBox(c2)
         self._video_preset_combo.addItem(t("settings.video_small"), "small")
@@ -1298,50 +1326,54 @@ class MainWindow(QMainWindow):
         vp_idx = self._video_preset_combo.findData(self._config.video_quality_preset)
         if vp_idx >= 0:
             self._video_preset_combo.setCurrentIndex(vp_idx)
-        f2.addRow(t("settings.video_quality"), self._video_preset_combo)
+        self._s_video_lbl = QLabel(t("settings.video_quality"), c2)
+        f2.addRow(self._s_video_lbl, self._video_preset_combo)
 
         self._pdf_dpi_combo = QComboBox(c2)
-        self._pdf_dpi_combo.addItem("96 DPI (Küçük / Ekran)", 96)
-        self._pdf_dpi_combo.addItem("150 DPI (Dengeli)", 150)
-        self._pdf_dpi_combo.addItem("220 DPI (Yüksek / Baskı)", 220)
+        self._pdf_dpi_combo.addItem(t("settings.pdf_dpi_96"), 96)
+        self._pdf_dpi_combo.addItem(t("settings.pdf_dpi_150"), 150)
+        self._pdf_dpi_combo.addItem(t("settings.pdf_dpi_220"), 220)
         pd_idx = self._pdf_dpi_combo.findData(self._config.pdf_compress_dpi)
         if pd_idx >= 0:
             self._pdf_dpi_combo.setCurrentIndex(pd_idx)
-        f2.addRow(t("settings.pdf_dpi"), self._pdf_dpi_combo)
+        self._s_pdf_dpi_lbl = QLabel(t("settings.pdf_dpi"), c2)
+        f2.addRow(self._s_pdf_dpi_lbl, self._pdf_dpi_combo)
 
         self._pinned_edit = QLineEdit(c2)
         self._pinned_edit.setText(", ".join(self._config.pinned_targets))
         self._pinned_edit.setPlaceholderText("pdf, webp, png, mp3")
-        f2.addRow("Sabitlenen hedefler (sıra):", self._pinned_edit)
+        self._s_pinned_lbl = QLabel(t("settings.pinned"), c2)
+        f2.addRow(self._s_pinned_lbl, self._pinned_edit)
 
         self._output_mode_combo = QComboBox(c2)
-        self._output_mode_combo.addItem("Orijinal dosyanın yanına", "same")
-        self._output_mode_combo.addItem("Alt klasöre (dosyanın yanında)", "subfolder")
-        self._output_mode_combo.addItem("Özel sabit klasöre", "custom")
+        self._output_mode_combo.addItem(t("settings.out_same"), "same")
+        self._output_mode_combo.addItem(t("settings.out_sub"), "subfolder")
+        self._output_mode_combo.addItem(t("settings.out_custom"), "custom")
         m_idx = self._output_mode_combo.findData(self._config.output_mode)
         if m_idx >= 0:
             self._output_mode_combo.setCurrentIndex(m_idx)
         self._output_mode_combo.currentIndexChanged.connect(self._sync_output_mode_inputs)
-        f2.addRow("Çıktı konumu:", self._output_mode_combo)
+        self._s_out_mode_lbl = QLabel(t("settings.output_mode"), c2)
+        f2.addRow(self._s_out_mode_lbl, self._output_mode_combo)
 
         self._subfolder_edit = QLineEdit(c2)
         self._subfolder_edit.setText(self._config.subfolder_name)
-        f2.addRow("Alt klasör adı:", self._subfolder_edit)
+        self._s_subfolder_lbl = QLabel(t("settings.subfolder"), c2)
+        f2.addRow(self._s_subfolder_lbl, self._subfolder_edit)
 
         custom_row = QHBoxLayout()
         self._custom_dir_edit = QLineEdit(c2)
         self._custom_dir_edit.setText(self._config.custom_output_dir)
-        self._custom_dir_edit.setPlaceholderText("Örn. C:\\Users\\...\\Converted")
+        self._custom_dir_edit.setPlaceholderText(t("settings.custom_dir_ph"))
         custom_row.addWidget(self._custom_dir_edit, stretch=1)
-        self._custom_browse_btn = QPushButton("Seç...", c2)
+        self._custom_browse_btn = QPushButton(t("settings.browse"), c2)
         self._custom_browse_btn.clicked.connect(self._browse_custom_dir)
         custom_row.addWidget(self._custom_browse_btn)
-        f2.addRow("Özel çıktı klasörü:", custom_row)
+        self._s_custom_dir_lbl = QLabel(t("settings.custom_dir"), c2)
+        f2.addRow(self._s_custom_dir_lbl, custom_row)
         self._sync_output_mode_inputs()
 
-        self._trash_check = QCheckBox(
-            "Başarılı dönüşüm sonrası orijinali Geri Dönüşüm Kutusu'na taşı", c2
-        )
+        self._trash_check = QCheckBox(t("settings.trash_orig"), c2)
         self._trash_check.setChecked(self._config.trash_original_after_convert)
         f2.addRow(self._trash_check)
         lay.addWidget(c2)
@@ -1353,38 +1385,44 @@ class MainWindow(QMainWindow):
         f3.setContentsMargins(16, 14, 16, 14)
         f3.setSpacing(10)
 
+        self._s_c3_head = QLabel(t("settings.card_system"), c3)
+        self._s_c3_head.setStyleSheet("font-weight: 700; font-size: 13px;")
+        f3.addRow(self._s_c3_head)
+
         self._doc_combo = QComboBox(c3)
-        self._doc_combo.addItem("Otomatik (Office → WPS → LibreOffice)", "auto")
+        self._doc_combo.addItem(t("settings.doc_auto"), "auto")
         self._doc_combo.addItem("Microsoft Office", "office_com")
         self._doc_combo.addItem("WPS Office", "wps_com")
         self._doc_combo.addItem("LibreOffice", "libreoffice")
         d_idx = self._doc_combo.findData(self._config.preferred_doc_engine)
         if d_idx >= 0:
             self._doc_combo.setCurrentIndex(d_idx)
-        f3.addRow("Tercih edilen belge motoru:", self._doc_combo)
+        self._s_doc_lbl = QLabel(t("settings.doc_engine"), c3)
+        f3.addRow(self._s_doc_lbl, self._doc_combo)
 
         self._ollama_url_edit = QLineEdit(c3)
         self._ollama_url_edit.setText(self._config.ollama_base_url)
         self._ollama_url_edit.setPlaceholderText(DEFAULT_OLLAMA_URL)
-        f3.addRow("Yerel Ollama adresi:", self._ollama_url_edit)
+        self._s_ollama_url_lbl = QLabel(t("settings.ollama_url"), c3)
+        f3.addRow(self._s_ollama_url_lbl, self._ollama_url_edit)
 
         self._ollama_vision_edit = QLineEdit(c3)
         self._ollama_vision_edit.setText(self._config.ollama_vision_model)
         self._ollama_vision_edit.setPlaceholderText(DEFAULT_OLLAMA_VISION_MODEL)
-        f3.addRow("El yazısı OCR AI modeli:", self._ollama_vision_edit)
+        self._s_ollama_vision_lbl = QLabel(t("settings.ollama_vision"), c3)
+        f3.addRow(self._s_ollama_vision_lbl, self._ollama_vision_edit)
 
         self._ollama_text_edit = QLineEdit(c3)
         self._ollama_text_edit.setText(self._config.ollama_text_model)
         self._ollama_text_edit.setPlaceholderText(DEFAULT_OLLAMA_TEXT_MODEL)
-        f3.addRow("Türkçe yazım toparlama modeli:", self._ollama_text_edit)
+        self._s_ollama_text_lbl = QLabel(t("settings.ollama_text"), c3)
+        f3.addRow(self._s_ollama_text_lbl, self._ollama_text_edit)
 
-        self._startup_check = QCheckBox("Windows başlangıcında otomatik başlat", c3)
+        self._startup_check = QCheckBox(t("settings.startup"), c3)
         self._startup_check.setChecked(self._config.start_with_windows)
         f3.addRow(self._startup_check)
 
-        self._context_menu_check = QCheckBox(
-            "Windows Explorer sağ tık menüsüne 'AltConvert ile Dönüştür' ekle", c3
-        )
+        self._context_menu_check = QCheckBox(t("settings.ctx_menu"), c3)
         self._context_menu_check.setChecked(
             is_context_menu_installed() or self._config.context_menu_enabled
         )
@@ -1398,9 +1436,9 @@ class MainWindow(QMainWindow):
         c4_lay.setContentsMargins(16, 14, 16, 14)
         c4_lay.setSpacing(10)
 
-        c4_head = QLabel(t("settings.card_about"), c4)
-        c4_head.setStyleSheet("font-weight: 700; font-size: 13px;")
-        c4_lay.addWidget(c4_head)
+        self._s_c4_head = QLabel(t("settings.card_about"), c4)
+        self._s_c4_head.setStyleSheet("font-weight: 700; font-size: 13px;")
+        c4_lay.addWidget(self._s_c4_head)
 
         self._about_lbl = QLabel(
             t(
@@ -1416,43 +1454,43 @@ class MainWindow(QMainWindow):
         self._about_lbl.setWordWrap(True)
         c4_lay.addWidget(self._about_lbl)
 
-        shortcuts_lbl = QLabel(t("shortcuts.hint"), c4)
-        shortcuts_lbl.setProperty("muted", "true")
-        shortcuts_lbl.setWordWrap(True)
-        shortcuts_lbl.setStyleSheet("font-size: 11px;")
-        c4_lay.addWidget(shortcuts_lbl)
+        self._shortcuts_lbl = QLabel(t("shortcuts.hint"), c4)
+        self._shortcuts_lbl.setProperty("muted", "true")
+        self._shortcuts_lbl.setWordWrap(True)
+        self._shortcuts_lbl.setStyleSheet("font-size: 11px;")
+        c4_lay.addWidget(self._shortcuts_lbl)
 
         diag_row = QHBoxLayout()
-        open_log_btn = QPushButton(t("settings.open_logs"), c4)
-        open_log_btn.clicked.connect(self._open_log_folder)
-        diag_row.addWidget(open_log_btn)
+        self._open_log_btn = QPushButton(t("settings.open_logs"), c4)
+        self._open_log_btn.clicked.connect(self._open_log_folder)
+        diag_row.addWidget(self._open_log_btn)
 
-        copy_diag_btn = QPushButton(t("settings.copy_diag"), c4)
-        copy_diag_btn.clicked.connect(self._copy_diagnostics)
-        diag_row.addWidget(copy_diag_btn)
+        self._copy_diag_btn = QPushButton(t("settings.copy_diag"), c4)
+        self._copy_diag_btn.clicked.connect(self._copy_diagnostics)
+        diag_row.addWidget(self._copy_diag_btn)
 
         self._check_update_btn = QPushButton(t("settings.check_updates"), c4)
         self._check_update_btn.clicked.connect(self._check_updates_async)
         diag_row.addWidget(self._check_update_btn)
 
-        guide_btn = QPushButton(t("settings.show_onboarding"), c4)
-        guide_btn.clicked.connect(self.show_onboarding_dialog)
-        diag_row.addWidget(guide_btn)
+        self._guide_btn = QPushButton(t("settings.show_onboarding"), c4)
+        self._guide_btn.clicked.connect(self.show_onboarding_dialog)
+        diag_row.addWidget(self._guide_btn)
         diag_row.addStretch(1)
         c4_lay.addLayout(diag_row)
 
         backup_row = QHBoxLayout()
-        export_btn = QPushButton(t("settings.export_cfg"), c4)
-        export_btn.clicked.connect(self._export_settings_dialog)
-        backup_row.addWidget(export_btn)
+        self._export_cfg_btn = QPushButton(t("settings.export_cfg"), c4)
+        self._export_cfg_btn.clicked.connect(self._export_settings_dialog)
+        backup_row.addWidget(self._export_cfg_btn)
 
-        import_btn = QPushButton(t("settings.import_cfg"), c4)
-        import_btn.clicked.connect(self._import_settings_dialog)
-        backup_row.addWidget(import_btn)
+        self._import_cfg_btn = QPushButton(t("settings.import_cfg"), c4)
+        self._import_cfg_btn.clicked.connect(self._import_settings_dialog)
+        backup_row.addWidget(self._import_cfg_btn)
 
-        reset_btn = QPushButton(t("settings.reset_cfg"), c4)
-        reset_btn.clicked.connect(self._reset_settings_to_defaults)
-        backup_row.addWidget(reset_btn)
+        self._reset_cfg_btn = QPushButton(t("settings.reset_cfg"), c4)
+        self._reset_cfg_btn.clicked.connect(self._reset_settings_to_defaults)
+        backup_row.addWidget(self._reset_cfg_btn)
         backup_row.addStretch(1)
         c4_lay.addLayout(backup_row)
 
@@ -1480,6 +1518,66 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self._settings_save_btn)
         outer_lay.addLayout(bottom)
         return outer
+
+    def _apply_settings_language(self) -> None:
+        self._settings_header_lbl.setText(t("settings.title"))
+        self._s_c1_head.setText(t("settings.card_general"))
+        self._s_c2_head.setText(t("settings.card_output"))
+        self._s_c3_head.setText(t("settings.card_system"))
+        self._s_c4_head.setText(t("settings.card_about"))
+        self._s_hold_lbl.setText(t("settings.alt_hold"))
+        self._right_alt_check.setText(t("settings.right_alt"))
+        self._s_theme_lbl.setText(t("settings.theme"))
+        self._theme_combo.setItemText(0, t("settings.theme_dark"))
+        self._theme_combo.setItemText(1, t("settings.theme_light"))
+        self._s_lang_lbl.setText(t("settings.language"))
+        self._lang_combo.setItemText(0, t("settings.lang_auto"))
+        self._minimize_tray_check.setText(t("settings.min_tray"))
+        self._s_radial_count_lbl.setText(t("settings.radial_count"))
+        self._s_radial_pack_lbl.setText(t("settings.radial_pack"))
+        self._radial_pack_combo.setItemText(0, t("settings.pack_default"))
+        self._radial_pack_combo.setItemText(1, t("settings.pack_photo"))
+        self._radial_pack_combo.setItemText(2, t("settings.pack_office"))
+        self._radial_pack_combo.setItemText(3, t("settings.pack_media"))
+        self._s_screen_ocr_lbl.setText(t("settings.screen_ocr_hk"))
+        self._screen_ocr_combo.setItemText(0, t("settings.hk_default"))
+        self._screen_ocr_combo.setItemText(3, t("settings.hk_disabled"))
+        self._s_quality_lbl.setText(t("settings.img_quality"))
+        self._s_audio_lbl.setText(t("settings.audio_bitrate"))
+        self._s_video_lbl.setText(t("settings.video_quality"))
+        self._video_preset_combo.setItemText(0, t("settings.video_small"))
+        self._video_preset_combo.setItemText(1, t("settings.video_balanced"))
+        self._video_preset_combo.setItemText(2, t("settings.video_high"))
+        self._s_pdf_dpi_lbl.setText(t("settings.pdf_dpi"))
+        self._pdf_dpi_combo.setItemText(0, t("settings.pdf_dpi_96"))
+        self._pdf_dpi_combo.setItemText(1, t("settings.pdf_dpi_150"))
+        self._pdf_dpi_combo.setItemText(2, t("settings.pdf_dpi_220"))
+        self._s_pinned_lbl.setText(t("settings.pinned"))
+        self._s_out_mode_lbl.setText(t("settings.output_mode"))
+        self._output_mode_combo.setItemText(0, t("settings.out_same"))
+        self._output_mode_combo.setItemText(1, t("settings.out_sub"))
+        self._output_mode_combo.setItemText(2, t("settings.out_custom"))
+        self._s_subfolder_lbl.setText(t("settings.subfolder"))
+        self._s_custom_dir_lbl.setText(t("settings.custom_dir"))
+        self._custom_dir_edit.setPlaceholderText(t("settings.custom_dir_ph"))
+        self._custom_browse_btn.setText(t("settings.browse"))
+        self._trash_check.setText(t("settings.trash_orig"))
+        self._s_doc_lbl.setText(t("settings.doc_engine"))
+        self._doc_combo.setItemText(0, t("settings.doc_auto"))
+        self._s_ollama_url_lbl.setText(t("settings.ollama_url"))
+        self._s_ollama_vision_lbl.setText(t("settings.ollama_vision"))
+        self._s_ollama_text_lbl.setText(t("settings.ollama_text"))
+        self._startup_check.setText(t("settings.startup"))
+        self._context_menu_check.setText(t("settings.ctx_menu"))
+        self._shortcuts_lbl.setText(t("shortcuts.hint"))
+        self._open_log_btn.setText(t("settings.open_logs"))
+        self._copy_diag_btn.setText(t("settings.copy_diag"))
+        self._check_update_btn.setText(t("settings.check_updates"))
+        self._guide_btn.setText(t("settings.show_onboarding"))
+        self._export_cfg_btn.setText(t("settings.export_cfg"))
+        self._import_cfg_btn.setText(t("settings.import_cfg"))
+        self._reset_cfg_btn.setText(t("settings.reset_cfg"))
+        self._settings_save_btn.setText(t("settings.save"))
 
     def _open_log_folder(self) -> None:
         log_path = get_log_path()
@@ -1604,7 +1702,9 @@ class MainWindow(QMainWindow):
         ):
             idx = combo.findData(val)
             if idx >= 0:
+                combo.blockSignals(True)
                 combo.setCurrentIndex(idx)
+                combo.blockSignals(False)
         self._minimize_tray_check.setChecked(self._config.minimize_to_tray_on_close)
         self._radial_count_spin.setValue(self._config.radial_slices_count)
         self._quality_spin.setValue(self._config.image_quality)
@@ -1618,6 +1718,22 @@ class MainWindow(QMainWindow):
         self._startup_check.setChecked(self._config.start_with_windows)
         self._sync_output_mode_inputs()
 
+    def _on_live_theme_changed(self) -> None:
+        theme = str(self._theme_combo.currentData() or "dark")
+        if theme != self._config.theme:
+            self._config.theme = theme
+            self._config.save()
+            self.apply_theme(theme)
+            self.settings_changed.emit()
+
+    def _on_live_language_changed(self) -> None:
+        lang = str(self._lang_combo.currentData() or "auto")
+        if lang != self._config.ui_language:
+            self._config.ui_language = lang
+            self._config.save()
+            self.apply_language()
+            self.settings_changed.emit()
+
     def _sync_output_mode_inputs(self) -> None:
         mode = str(self._output_mode_combo.currentData() or "same")
         self._subfolder_edit.setEnabled(mode == "subfolder")
@@ -1626,7 +1742,7 @@ class MainWindow(QMainWindow):
             self._custom_browse_btn.setEnabled(mode == "custom")
 
     def _browse_custom_dir(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Varsayılan Çıktı Klasörünü Seç")
+        folder = QFileDialog.getExistingDirectory(self, t("dialog.pick_custom_out"))
         if folder:
             self._custom_dir_edit.setText(folder)
 
@@ -1661,7 +1777,7 @@ class MainWindow(QMainWindow):
             idx_same = self._output_mode_combo.findData("same")
             if idx_same >= 0:
                 self._output_mode_combo.setCurrentIndex(idx_same)
-            notes.append("Özel çıktı klasörü boş olduğu için 'Orijinal dosyanın yanına' seçildi.")
+            notes.append(t("settings.note_custom_empty"))
         self._config.output_mode = selected_mode
         self._config.subfolder_name = _sanitize_subfolder_name(self._subfolder_edit.text())
         self._config.custom_output_dir = custom_dir
@@ -1682,13 +1798,13 @@ class MainWindow(QMainWindow):
             self._config.context_menu_enabled = ok
             if not ok:
                 self._context_menu_check.setChecked(False)
-                notes.append(f"Sağ tık uyarısı: {msg}")
+                notes.append(t("settings.note_ctx_install", msg=msg))
         elif is_context_menu_installed():
             ok, msg = uninstall_context_menu()
             self._config.context_menu_enabled = not ok
             if not ok:
                 self._context_menu_check.setChecked(True)
-                notes.append(f"Sağ tık kaldırma uyarısı: {msg}")
+                notes.append(t("settings.note_ctx_remove", msg=msg))
         else:
             self._config.context_menu_enabled = False
 
@@ -1708,7 +1824,7 @@ class MainWindow(QMainWindow):
     def _build_engines_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
 
         top = QHBoxLayout()
@@ -1751,7 +1867,8 @@ class MainWindow(QMainWindow):
 
             info = QVBoxLayout()
             pairs_txt = t("engines.pairs", count=pairs_count)
-            title = QLabel(f"{eng.display_name}  ({pairs_txt})", card)
+            eng_name = t(f"engines.name.{eng.id}", default=eng.display_name)
+            title = QLabel(f"{eng_name}  ({pairs_txt})", card)
             title.setStyleSheet("font-weight: 700;")
             info.addWidget(title)
 
@@ -1781,6 +1898,10 @@ class MainWindow(QMainWindow):
         self._refresh_nav_icons()
         if hasattr(self, "_toast"):
             self._toast.set_theme(theme)
+        if hasattr(self, "_preview_panel"):
+            self._preview_panel.set_theme(theme)
+        if hasattr(self, "_queue_table"):
+            self._queue_table.set_theme(theme)
         if hasattr(self, "_ocr_page"):
             self._ocr_page.apply_theme(theme)
         if hasattr(self, "_engines_lay"):
@@ -1809,6 +1930,10 @@ class MainWindow(QMainWindow):
         if dropped:
             if self._stack.currentIndex() == self.TAB_OCR:
                 self._ocr_page.load_file(dropped[0])
+            elif self._stack.currentIndex() == self.TAB_TOOLS and (
+                self._tools_page.handle_dropped_files(dropped)
+            ):
+                pass
             else:
                 self.switch_tab(self.TAB_CONVERT)
                 self._on_files_added(dropped)
@@ -1817,11 +1942,24 @@ class MainWindow(QMainWindow):
             self._on_urls_dropped(dropped_urls)
         event.acceptProposedAction()
 
+    def _on_tools_toast(self, msg: str, kind: str, out_path: object) -> None:
+        if isinstance(out_path, Path):
+            self._last_output_path = out_path
+            self.show_toast(
+                msg,
+                kind=kind,
+                action_text=t("queue.open_folder"),
+                action_callback=lambda p=out_path: _reveal_in_explorer(p),
+            )
+        else:
+            self.show_toast(msg, kind=kind)
+
     def _on_explicit_quit(self) -> None:
         self._force_quit = True
         if self._update_worker is not None and self._update_worker.isRunning():
             self._update_worker.wait(1000)
         self._ocr_page.shutdown()
+        self._tools_page.shutdown()
         self._preview_panel.shutdown()
         self.quit_requested.emit()
 
@@ -1830,6 +1968,7 @@ class MainWindow(QMainWindow):
         if self._update_worker is not None and self._update_worker.isRunning():
             self._update_worker.wait(1000)
         self._ocr_page.shutdown()
+        self._tools_page.shutdown()
         self._preview_panel.shutdown()
 
     def closeEvent(self, event) -> None:

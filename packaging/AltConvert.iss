@@ -2,7 +2,7 @@
 ; Copyright (C) 2026 Çağatay Kendir — Licensed under AGPL-3.0-or-later
 
 #define MyAppName "AltConvert"
-#define MyAppVersion "1.5.0"
+#define MyAppVersion "1.6.0"
 #define MyAppPublisher "Çağatay Kendir"
 #define MyAppURL "https://github.com/caca0638/AltConvert"
 #define MyAppExeName "AltConvert.exe"

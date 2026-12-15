@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from altconvert.engines.pillow_engine import _ensure_heif_registered, _render_svg_to_pil
 from altconvert.i18n import t
+from altconvert.ui.theme import get_palette
 
 IMAGE_EXTS = {
     ".png",
@@ -93,7 +94,14 @@ class PreviewLoaderWorker(QThread):
                     if app is not None and QThread.currentThread() != app.thread():
                         sz = _human_size(self.file_path.stat().st_size)
                         if not self._cancel_event.is_set():
-                            self.text_ready.emit(f"{self.file_path.name}\nTür: SVG\nBoyut: {sz}")
+                            self.text_ready.emit(
+                                t(
+                                    "preview.type_size",
+                                    name=self.file_path.name,
+                                    kind="SVG",
+                                    size=sz,
+                                )
+                            )
                         return
                     im = _render_svg_to_pil(self.file_path)
                 else:
@@ -108,7 +116,7 @@ class PreviewLoaderWorker(QThread):
                 self._emit_image(qimg)
             except Exception as exc:
                 if not self._cancel_event.is_set():
-                    self.text_ready.emit(f"Görsel önizlenemedi: {exc}")
+                    self.text_ready.emit(t("preview.err_image", err=exc))
             return
 
         if ext in (".pdf", ".epub"):
@@ -121,7 +129,7 @@ class PreviewLoaderWorker(QThread):
                     if ext == ".epub" and getattr(doc, "is_reflowable", False):
                         doc.layout(rect=pymupdf.paper_rect("a4"), fontsize=11)
                     if len(doc) == 0:
-                        self.text_ready.emit(f"Boş {label} belgesi.")
+                        self.text_ready.emit(t("preview.empty_doc", label=label))
                         return
                     page_pix = doc[0].get_pixmap(dpi=72)
                     qimg = QImage(
@@ -136,25 +144,27 @@ class PreviewLoaderWorker(QThread):
                     doc.close()
             except Exception as exc:
                 if not self._cancel_event.is_set():
-                    self.text_ready.emit(f"{label} önizlenemedi: {exc}")
+                    self.text_ready.emit(t("preview.err_doc", label=label, err=exc))
             return
 
         if ext in TEXT_EXTS:
             try:
                 raw_text = self.file_path.read_text(encoding="utf-8", errors="replace")
-                snippet = raw_text[:600].strip() or "(Boş metin dosyası)"
+                snippet = raw_text[:600].strip() or t("preview.empty_text")
                 if len(raw_text) > 600:
                     snippet += "\n..."
                 if not self._cancel_event.is_set():
                     self.text_ready.emit(snippet)
             except OSError as exc:
                 if not self._cancel_event.is_set():
-                    self.text_ready.emit(f"Okunamadı: {exc}")
+                    self.text_ready.emit(t("preview.err_read", err=exc))
             return
 
         sz = _human_size(self.file_path.stat().st_size)
         if not self._cancel_event.is_set():
-            self.text_ready.emit(f"{self.file_path.name}\nTür: {ext.upper()}\nBoyut: {sz}")
+            self.text_ready.emit(
+                t("preview.type_size", name=self.file_path.name, kind=ext.upper(), size=sz)
+            )
 
 
 class _ClickablePreviewLabel(QLabel):
@@ -213,7 +223,7 @@ def _open_preview_lightbox(file_path: Path, parent: QWidget | None = None) -> No
         return
 
     dlg = QDialog(parent)
-    dlg.setWindowTitle(f"Önizleme — {file_path.name}")
+    dlg.setWindowTitle(t("preview.lightbox_title", name=file_path.name))
     dlg.resize(min(960, max(420, qimg.width() + 48)), min(760, max(320, qimg.height() + 48)))
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(12, 12, 12, 12)
@@ -245,7 +255,7 @@ class _SinglePreviewBox(QFrame):
         self._heading.setStyleSheet("font-weight: 700; font-size: 12px;")
         lay.addWidget(self._heading)
 
-        self._content = _ClickablePreviewLabel("Dosya seçilmedi", self)
+        self._content = _ClickablePreviewLabel(t("preview.no_file"), self)
         self._content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._content.setWordWrap(True)
         self._content.setMinimumSize(180, 108)
@@ -262,7 +272,7 @@ class _SinglePreviewBox(QFrame):
         if self._has_image and self._current_path is not None and self._current_path.is_file():
             _open_preview_lightbox(self._current_path, parent=self.window())
 
-    def clear_preview(self, placeholder: str = "Dosya seçilmedi") -> None:
+    def clear_preview(self, placeholder: str | None = None) -> None:
         self._stop_worker()
         self._current_path = None
         self._has_image = False
@@ -270,7 +280,7 @@ class _SinglePreviewBox(QFrame):
         self._content.setToolTip("")
         self._content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._content.setPixmap(QPixmap())
-        self._content.setText(placeholder)
+        self._content.setText(t("preview.no_file") if placeholder is None else placeholder)
         self._meta.setText("")
 
     def load_file(self, path: Path | None) -> None:
@@ -300,7 +310,7 @@ class _SinglePreviewBox(QFrame):
                 ).copy()
                 self._on_qimage(qimg)
             except Exception as exc:
-                self._on_text(f"SVG önizlenemedi: {exc}")
+                self._on_text(t("preview.err_svg", err=exc))
             return
 
         w = PreviewLoaderWorker(path, max_size=(220, 120), parent=self)
@@ -315,7 +325,7 @@ class _SinglePreviewBox(QFrame):
             return
         self._has_image = True
         self._content.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._content.setToolTip("Tam boy önizlemek için tıklayın")
+        self._content.setToolTip(t("preview.click_zoom"))
         self._content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._content.setText("")
         self._content.setPixmap(QPixmap.fromImage(qimg))
@@ -323,7 +333,7 @@ class _SinglePreviewBox(QFrame):
     def _on_pixmap(self, pix: QPixmap) -> None:
         self._has_image = True
         self._content.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._content.setToolTip("Tam boy önizlemek için tıklayın")
+        self._content.setToolTip(t("preview.click_zoom"))
         self._content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._content.setText("")
         self._content.setPixmap(pix)
@@ -374,19 +384,38 @@ class PreviewPanel(QFrame):
         self._delta_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._delta_lbl.setWordWrap(True)
         self._delta_lbl.setVisible(False)
+        self._theme = "dark"
+        self._last_pair: tuple[Path | None, Path | None, int | None] | None = None
         lay.addWidget(self._delta_lbl)
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = theme or "dark"
+        if self._last_pair is not None:
+            self._update_size_delta(*self._last_pair)
 
     def apply_language(self) -> None:
         self._title_lbl.setText(t("preview.title"))
         self.before_box._heading.setText(t("preview.source"))
         self.after_box._heading.setText(t("preview.output"))
+        for box, empty_key in (
+            (self.before_box, "preview.no_file"),
+            (self.after_box, "preview.no_output"),
+        ):
+            if box._current_path is None:
+                box._content.setText(t(empty_key))
+            elif box._has_image:
+                box._content.setToolTip(t("preview.click_zoom"))
+        if self._last_pair is not None and self._delta_lbl.isVisible():
+            self._update_size_delta(*self._last_pair)
 
     def show_source(self, src: Path | None) -> None:
+        self._last_pair = None
         self.before_box.load_file(src)
         self.after_box.clear_preview(t("preview.no_output"))
         self._delta_lbl.setVisible(False)
 
     def show_output(self, dst: Path | None, source_label: str = "") -> None:
+        self._last_pair = None
         if source_label:
             self.before_box.clear_preview(source_label)
         self.after_box.load_file(dst)
@@ -395,6 +424,7 @@ class PreviewPanel(QFrame):
     def show_pair(
         self, src: Path | None, dst: Path | None, src_size_override: int | None = None
     ) -> None:
+        self._last_pair = (src, dst, src_size_override)
         self.before_box.load_file(src)
         self.after_box.load_file(dst)
         self._update_size_delta(src, dst, src_size_override)
@@ -411,22 +441,32 @@ class PreviewPanel(QFrame):
         if src_sz <= 0 or dst_sz <= 0:
             self._delta_lbl.setVisible(False)
             return
+        pal = get_palette(self._theme)
         diff_pct = round(((dst_sz - src_sz) / src_sz) * 100)
         if diff_pct < 0:
             self._delta_lbl.setText(
-                f"{_human_size(src_sz)} → {_human_size(dst_sz)} (%{abs(diff_pct)} küçüldü)"
+                t(
+                    "preview.smaller",
+                    src=_human_size(src_sz),
+                    dst=_human_size(dst_sz),
+                    pct=abs(diff_pct),
+                )
             )
             self._delta_lbl.setStyleSheet(
-                "color: #22C55E; font-size: 11px; font-weight: 700; padding: 2px 4px;"
+                f"color: {pal.success}; font-size: 11px; font-weight: 700; padding: 2px 4px;"
             )
         elif diff_pct == 0:
-            self._delta_lbl.setText(f"{_human_size(src_sz)} → {_human_size(dst_sz)} (aynı boyut)")
-            self._delta_lbl.setStyleSheet("color: #94A3B8; font-size: 11px; padding: 2px 4px;")
+            self._delta_lbl.setText(f"{_human_size(src_sz)} → {_human_size(dst_sz)} (0%)")
+            self._delta_lbl.setStyleSheet(
+                f"color: {pal.text_muted}; font-size: 11px; padding: 2px 4px;"
+            )
         else:
             self._delta_lbl.setText(
-                f"{_human_size(src_sz)} → {_human_size(dst_sz)} (+%{diff_pct})"
+                f"{_human_size(src_sz)} → {_human_size(dst_sz)} (+{diff_pct}%)"
             )
-            self._delta_lbl.setStyleSheet("color: #94A3B8; font-size: 11px; padding: 2px 4px;")
+            self._delta_lbl.setStyleSheet(
+                f"color: {pal.text_muted}; font-size: 11px; padding: 2px 4px;"
+            )
         self._delta_lbl.setVisible(True)
 
     def shutdown(self) -> None:

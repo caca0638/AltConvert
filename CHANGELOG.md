@@ -3,6 +3,25 @@
 All notable changes to **AltConvert** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-16
+
+### Added
+- **Tools & Automation Hub (`Ctrl+3`):** New tabbed workspace bundling 4 offline productivity suites:
+  - **PDF Toolkit (`pdf_tools.py`):** Split PDFs (each page, fixed N-page chunks, or custom ranges), reorder/delete pages, AES-256 encrypt/decrypt with password visibility toggle, and centered diagonal watermark stamping with full Unicode / TrueType font support.
+  - **Image & Privacy Tools (`image_tools.py`):** EXIF/GPS/XMP/PNG metadata inspection & pixel-clean stripping (excluding structural TIFF IFD tags) and aspect-ratio batch resizing (`scale%`, `max_width`, `max_height`) with format conversion.
+  - **Custom Conversion Profiles / Pipelines (`pipelines.py`):** Reusable multi-step conversion chains (strip EXIF → resize → convert → compress/watermark PDF) applicable to picked files or directly to the active Convert queue, with same-drive atomic staging and cross-device (`EXDEV`) fallback.
+  - **Watch Folders (`watch_folder.py`):** Background folder automation service with file-write stability gating, optional pipeline binding, overlapping source/output directory protection, and activity log.
+- **Expanded CLI & Module Entrypoint:** Added `pdf-tools`, `image-tools`, and `pipeline` CLI subcommands, plus `python -m altconvert` entrypoint (`altconvert/__main__.py`).
+
+### Changed
+- **Complete 3-Language Live Localization (`tr`, `en`, `es`):** Instant, auto-persisted language and theme switching across all 6 tabs, Tools Hub sub-tabs, populated queue rows/summaries, preview deltas, OCR Studio, Radial Menu, dialogs, and system tray notifications.
+- **UI Consistency & Layout Polish:** Aligned `Ctrl+1..6` shortcuts with visual sidebar order, routed drag-and-drop PDFs/images directly inside Tools Hub, improved Light Mode contrast (queue badges, preview delta, OCR AI diff), and eliminated button clipping across all 3 languages down to `900×620`.
+- **FFmpeg & Ollama Reliability:** Wired `video_quality_preset` CRF settings into Pipelines and Watch Folders; upgraded local Ollama AI cleanup prompt to preserve source language (multilingual TR/EN/ES) and raised default cleanup timeout from `60s` to `120s` for cold model swaps.
+- **Partial Batch Resilience:** Tools Hub batch image and pipeline runs continue processing remaining files when a single file fails and report per-file results in History.
+
+### Removed
+- Removed unused legacy `SettingsDialog` from `altconvert/ui/tray.py`.
+
 ## [1.5.0] - 2026-12-15
 
 ### Added

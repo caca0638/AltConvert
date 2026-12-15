@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 from altconvert import __version__
 from altconvert.config import get_tools_dir
 from altconvert.engines._proc import run_cancellable_process
+from altconvert.i18n import t
 from altconvert.logging_setup import get_logger
 
 FFMPEG_ZIP_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
@@ -401,8 +402,8 @@ def prompt_and_install_engine(
         if _install_active:
             QMessageBox.information(
                 parent,
-                "Kurulum Devam Ediyor",
-                "Şu anda başka bir motor kurulumu sürüyor.",
+                t("dl.title_confirm"),
+                t("dl.busy"),
             )
             return
         _install_active = True
@@ -438,7 +439,7 @@ def prompt_and_install_engine(
 
         reply = QMessageBox.question(
             parent,
-            f"{title} Gerekli",
+            t("dl.title_confirm"),
             body,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -468,9 +469,9 @@ def prompt_and_install_engine(
                 _active_install_workers.remove(worker)
             dlg.close()
             if ok:
-                QMessageBox.information(parent, "Kurulum Tamamlandı", msg)
+                QMessageBox.information(parent, t("dl.title_done"), msg)
             else:
-                QMessageBox.warning(parent, "Kurulum Başarısız", msg)
+                QMessageBox.warning(parent, t("dl.title_fail"), msg)
             on_complete(ok)
             worker.deleteLater()
 

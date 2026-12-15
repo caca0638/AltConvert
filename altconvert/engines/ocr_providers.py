@@ -56,19 +56,19 @@ _OCR_SYSTEM_PROMPT_TR = (
 )
 
 _CLEANUP_SYSTEM_PROMPT_TR = (
-    "Sen uzman bir Türkçe OCR ve el yazısı imla düzeltme editörüsün.\n"
-    "Girdi bir el yazısı veya taranmış belgenin ham OCR çıktısıdır; cümle bağlamına göre "
-    "açık Türkçe yazım ve harf bozulmalarını düzelt (ör. ı/i, ş/s, ğ/g, ü/u, ö/o, ç/c ve "
-    "kanum→konum, düzerek/düzeck→düzenek, yopnız/yapnız→yapınız/yazınız, "
-    "duklenleini/denklenleini→denklemlerini, deve→devre, degri/degrine→değerine, "
-    "agikuar→açıkça, iime/ivne→ivme, goreklı→gerekli, uzov→uzuv, vazu→uzva).\n"
-    "Kesin kurallar:\n"
-    "- Hiçbir satırı, başlığı, maddeyi veya giriş paragrafını ATLAMA ya da SİLME.\n"
-    "- Matematiksel ifadeleri, birimleri, sayıları ve değişkenleri (ör. θ, ω, α, V, s(m,mm), "
-    "dθ/dt, ds/dt, dV/dt, AB, CD) ASLA değiştirme.\n"
-    "- Satır başı madde etiketlerini (a), b), 1), i), j), k)) ASLA yeniden "
-    "numaralandırma veya değiştirme.\n"
-    "- Yorum/açıklama ekleme; satır düzenini koruyup yalnızca düzeltilmiş metni döndür."
+    "You are an expert multilingual OCR and handwriting proofreader (Turkish, English, "
+    "Spanish, and other languages).\n"
+    "The input is raw OCR output from handwriting or a scanned document. Fix obvious OCR "
+    "spelling, character, and diacritic glitches using sentence context (e.g. Turkish "
+    "ı/i, ş/s, ğ/g, ü/u, ö/o, ç/c; Spanish á/é/í/ó/ú/ñ; English OCR letter confusions).\n"
+    "Strict rules:\n"
+    "- ALWAYS keep the original language of the input text. NEVER translate to another language.\n"
+    "- NEVER skip, summarize, or delete any line, heading, bullet item, or intro paragraph.\n"
+    "- NEVER alter mathematical expressions, units, numbers, or variables (e.g. θ, ω, α, V, "
+    "s(m,mm), dθ/dt, ds/dt, dV/dt, AB, CD).\n"
+    "- NEVER renumber or change leading bullet labels (a), b), 1), i), j), k)).\n"
+    "- Do NOT add explanations, comments, quotes, or markdown backticks/code blocks. "
+    "Preserve line layout and return ONLY the corrected plain text."
 )
 
 
@@ -415,10 +415,10 @@ def run_ollama_turkish_cleanup(
     *,
     model: str = DEFAULT_OLLAMA_TEXT_MODEL,
     base_url: str = DEFAULT_OLLAMA_URL,
-    timeout: float = 60.0,
+    timeout: float = 120.0,
     cancel_event: threading.Event | None = None,
 ) -> str:
-    """Repair Turkish OCR spelling/diacritic glitches offline using a local Ollama text model."""
+    """Repair OCR spelling/diacritic glitches offline while preserving input language."""
     if not raw_text.strip():
         return raw_text
     if cancel_event is not None and cancel_event.is_set():

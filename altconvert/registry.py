@@ -16,6 +16,7 @@ from altconvert.engines.pymupdf_engine import PyMuPDFEngine
 from altconvert.engines.web_audio_engine import WebAudioEngine
 from altconvert.engines.web_pdf_engine import WebPdfEngine
 from altconvert.engines.wps_com import WpsComEngine
+from altconvert.i18n import t
 from altconvert.ui.radial_menu import RadialSlice
 
 DOC_ENGINES = ("office_com", "wps_com", "libreoffice")
@@ -171,7 +172,7 @@ def get_preset_slices(
                 ext="pdf",
                 enabled=ready,
                 engine_name="PyMuPDF",
-                tooltip="PDF dosyasını kayıpsız sıkıştır ve küçült",
+                tooltip=t("preset.tip.compress_pdf"),
                 action="compress_pdf",
                 label="PDF↓",
             )
@@ -183,7 +184,7 @@ def get_preset_slices(
                 ext="opt",
                 enabled=ready,
                 engine_name="Pillow",
-                tooltip="Görseli optimize ederek boyutunu küçült",
+                tooltip=t("preset.tip.compress_image"),
                 action="compress_image",
                 label="KÜÇÜLT",
             )
@@ -197,9 +198,9 @@ def get_preset_slices(
                 engine_name="FFmpeg" if ready else "",
                 missing_engine="" if ready else "ffmpeg",
                 tooltip=(
-                    "Videoyu paylaşım için küçült (MP4 H.264 CRF 28)"
+                    t("preset.tip.compress_video")
                     if ready
-                    else "Video sıkıştırma için FFmpeg gerekli"
+                    else t("preset.tip.compress_video_missing")
                 ),
                 action="compress_video",
                 label="MP4↓",
@@ -212,9 +213,9 @@ def get_preset_slices(
                 engine_name="FFmpeg" if ready else "",
                 missing_engine="" if ready else "ffmpeg",
                 tooltip=(
-                    "Videodan ses parçasını MP3 olarak ayıkla"
+                    t("preset.tip.extract_audio_mp3")
                     if ready
-                    else "Ses ayıklama için FFmpeg gerekli"
+                    else t("preset.tip.extract_audio_mp3_missing")
                 ),
                 action="extract_audio_mp3",
                 label="SES AYIKLA",
@@ -230,9 +231,9 @@ def get_preset_slices(
                 engine_name="OCR" if ocr_ready else "",
                 missing_engine="" if ocr_ready else "ocr",
                 tooltip=(
-                    "Fotoğraftaki metni çek ve panoya kopyala"
+                    t("preset.tip.extract_text_clipboard")
                     if ocr_ready
-                    else "Metin çekmek için OCR motoru gerekli"
+                    else t("preset.tip.extract_text_clipboard_missing")
                 ),
                 action="extract_text_clipboard",
                 label="METİN",
@@ -245,9 +246,9 @@ def get_preset_slices(
                 engine_name="OCR" if ocr_ready else "",
                 missing_engine="" if ocr_ready else "ocr",
                 tooltip=(
-                    "Fotoğraftan seçilebilir/aranabilir PDF oluştur"
+                    t("preset.tip.searchable_pdf")
                     if ocr_ready
-                    else "Aranabilir PDF için OCR motoru gerekli"
+                    else t("preset.tip.searchable_pdf_missing")
                 ),
                 action="searchable_pdf",
                 label="OCR PDF",
@@ -310,10 +311,12 @@ def get_target_slices(
                 all_ready = False
                 missing_eng = registry.missing_installable_engine(candidates) or candidates[0]
                 break
-            resolved_names.append(eng.display_name)
+            resolved_names.append(t(f"engines.name.{eng.id}", default=eng.display_name))
 
         if all_ready:
-            engine_label = resolved_names[0] if len(set(resolved_names)) == 1 else "Çoklu"
+            engine_label = (
+                resolved_names[0] if len(set(resolved_names)) == 1 else t("slice.multi_engine")
+            )
             slices.append(
                 RadialSlice(
                     ext=dst,
@@ -328,7 +331,7 @@ def get_target_slices(
                     ext=dst,
                     enabled=False,
                     missing_engine=missing_eng or "",
-                    tooltip=f"{dst.upper()} için motor gerekli ({missing_eng})",
+                    tooltip=t("slice.engine_required", ext=dst.upper(), engine=missing_eng or ""),
                 )
             )
 
@@ -338,8 +341,8 @@ def get_target_slices(
             RadialSlice(
                 ext="pdf",
                 enabled=merge_ready,
-                engine_name="Birleştir",
-                tooltip="Seçili dosyaları tek PDF olarak birleştir",
+                engine_name=t("slice.merge_engine"),
+                tooltip=t("preset.tip.merge_pdf"),
                 action="merge_pdf",
                 label="PDF+",
             )

@@ -84,9 +84,11 @@ def _print_help() -> None:
         "  altconvert convert <file_or_url...> --target <ext> [--output-dir <dir>]\n"
         "                     [--overwrite] [--merge] [--quality <60-100>]\n"
         "                     [--bitrate <128k|192k|256k|320k>] [--json]\n"
-        "  altconvert engines\n"
-        "  altconvert formats [--json]\n"
-        "  altconvert doctor [--json]\n"
+        "  altconvert pdf-tools <split|reorder|encrypt|decrypt|watermark> <pdf> ...\n"
+        "  altconvert image-tools <file...> [--strip-metadata] [--max-width N]\n"
+        "                         [--max-height N] [--scale PCT] [--target EXT]\n"
+        "  altconvert pipeline <list|run> [profile_id] [files...]\n"
+        "  altconvert engines | formats [--json] | doctor [--json]\n"
         "  altconvert context-menu <install|uninstall|status>\n"
         "  altconvert --version"
     )
@@ -420,5 +422,213 @@ def run_cli(args: list[str]) -> int:
             )
         return 1 if had_failure else 0
 
+    if cmd == "pdf-tools":
+        return _run_pdf_tools_cli(args[1:])
+
+    if cmd == "image-tools":
+        return _run_image_tools_cli(args[1:])
+
+    if cmd == "pipeline":
+        return _run_pipeline_cli(args[1:])
+
     print(f"Bilinmeyen komut: {cmd}", file=sys.stderr)
+    return 2
+
+
+def _run_pdf_tools_cli(args: list[str]) -> int:
+    from altconvert.engines.pdf_tools import (
+        decrypt_pdf,
+        encrypt_pdf,
+        reorder_or_delete_pages,
+        split_pdf,
+        watermark_pdf,
+    )
+
+    if len(args) < 2:
+        print(
+            "Kullanım: altconvert pdf-tools <split|reorder|encrypt|decrypt|watermark> <pdf> ...",
+            file=sys.stderr,
+        )
+        return 2
+    sub = args[0].lower()
+    src = Path(args[1])
+    opts: dict[str, str] = {}
+    i = 2
+    while i < len(args):
+        if args[i].startswith("--") and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            i += 1
+    try:
+        if sub == "split":
+            out_dir = Path(opts.get("--output-dir") or (src.parent / f"{src.stem}_split"))
+            outs = split_pdf(
+                src,
+                out_dir,
+                mode=opts.get("--mode", "each"),
+                page_spec=opts.get("--pages", ""),
+                chunk_size=int(opts.get("--chunk", "1")),
+                password=opts.get("--password") or None,
+            )
+            print(f"OK: {len(outs)} files -> {out_dir}")
+            return 0
+        if sub == "reorder":
+            dst = Path(
+                opts.get("--output") or unique_output_path(src, "pdf", suffix_tag="_edited")
+            )
+            cnt = reorder_or_delete_pages(
+                src,
+                dst,
+                keep_spec=opts.get("--keep", ""),
+                delete_spec=opts.get("--delete", ""),
+                password=opts.get("--password") or None,
+            )
+            print(f"OK: {dst} ({cnt} pages)")
+            return 0
+        if sub == "encrypt":
+            dst = Path(
+                opts.get("--output") or unique_output_path(src, "pdf", suffix_tag="_locked")
+            )
+            encrypt_pdf(src, dst, user_password=opts.get("--password", ""))
+            print(f"OK: {dst}")
+            return 0
+        if sub == "decrypt":
+            dst = Path(
+                opts.get("--output") or unique_output_path(src, "pdf", suffix_tag="_unlocked")
+            )
+            decrypt_pdf(src, dst, password=opts.get("--password", ""))
+            print(f"OK: {dst}")
+            return 0
+        if sub == "watermark":
+            dst = Path(
+                opts.get("--output") or unique_output_path(src, "pdf", suffix_tag="_watermark")
+            )
+            pages = watermark_pdf(
+                src,
+                dst,
+                text=opts.get("--text", ""),
+                opacity=float(opts.get("--opacity", "0.22")),
+                angle=int(opts.get("--angle", "45")),
+                password=opts.get("--password") or None,
+            )
+            print(f"OK: {dst} ({pages} pages)")
+            return 0
+        print(f"Bilinmeyen pdf-tools alt komutu: {sub}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"Hata (pdf-tools {sub}): {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_image_tools_cli(args: list[str]) -> int:
+    from altconvert.engines.image_tools import process_image
+
+    files: list[Path] = []
+    strip_meta = False
+    max_w = 0
+    max_h = 0
+    scale_pct = 100
+    target_ext = ""
+    quality = 92
+    out_dir: Path | None = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--strip-metadata":
+            strip_meta = True
+            i += 1
+        elif a == "--max-width" and i + 1 < len(args):
+            max_w = int(args[i + 1])
+            i += 2
+        elif a == "--max-height" and i + 1 < len(args):
+            max_h = int(args[i + 1])
+            i += 2
+        elif a == "--scale" and i + 1 < len(args):
+            scale_pct = int(args[i + 1])
+            i += 2
+        elif a in ("--target", "-t") and i + 1 < len(args):
+            target_ext = args[i + 1].lower().lstrip(".")
+            i += 2
+        elif a == "--quality" and i + 1 < len(args):
+            quality = max(40, min(100, int(args[i + 1])))
+            i += 2
+        elif a in ("--output-dir", "-o") and i + 1 < len(args):
+            out_dir = Path(args[i + 1])
+            i += 2
+        else:
+            files.append(Path(a))
+            i += 1
+    if not files:
+        print("Kullanım: altconvert image-tools <file...> [--strip-metadata] ...", file=sys.stderr)
+        return 2
+    failed = False
+    for src in files:
+        try:
+            ext = target_ext or src.suffix.lower().lstrip(".")
+            dst = unique_output_path(
+                src, ext, output_dir=out_dir, suffix_tag="_clean" if not target_ext else ""
+            )
+            w, h = process_image(
+                src,
+                dst,
+                strip_metadata=strip_meta,
+                max_width=max_w,
+                max_height=max_h,
+                scale_percent=scale_pct,
+                quality=quality,
+            )
+            print(f"OK: {src.name} -> {dst} ({w}x{h})")
+        except Exception as exc:
+            print(f"Hata ({src.name}): {exc}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
+
+
+def _run_pipeline_cli(args: list[str]) -> int:
+    from altconvert.pipelines import PipelineProfile, default_pipelines, run_pipeline_on_file
+
+    cfg = AppConfig.load()
+    profiles = (
+        [PipelineProfile.from_dict(p) for p in cfg.pipelines]
+        if cfg.pipelines
+        else default_pipelines()
+    )
+    if not args or args[0].lower() == "list":
+        for p in profiles:
+            print(f"{p.id:14s} | {p.name:36s} | {p.summary()}")
+        return 0
+    if args[0].lower() == "run" and len(args) >= 3:
+        pid = args[1].strip().lower()
+        match = next((p for p in profiles if p.id == pid), None)
+        if match is None:
+            print(f"Profil bulunamadı: {pid}", file=sys.stderr)
+            return 2
+        out_dir: Path | None = None
+        files: list[Path] = []
+        i = 2
+        while i < len(args):
+            if args[i] in ("--output-dir", "-o") and i + 1 < len(args):
+                out_dir = Path(args[i + 1])
+                i += 2
+            else:
+                files.append(Path(args[i]))
+                i += 1
+        reg = create_default_registry()
+        failed = False
+        for src in files:
+            try:
+                dst = run_pipeline_on_file(
+                    src,
+                    match,
+                    reg,
+                    output_dir=out_dir,
+                    preferred_doc_engine=cfg.preferred_doc_engine,
+                )
+                print(f"OK: {src.name} -> {dst}")
+            except Exception as exc:
+                print(f"Hata ({src.name}): {exc}", file=sys.stderr)
+                failed = True
+        return 1 if failed else 0
+    print("Kullanım: altconvert pipeline <list|run <profile_id> <files...>>", file=sys.stderr)
     return 2

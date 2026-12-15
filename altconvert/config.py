@@ -143,6 +143,8 @@ class AppConfig:
     ollama_vision_model: str = DEFAULT_OLLAMA_VISION_MODEL
     ollama_text_model: str = DEFAULT_OLLAMA_TEXT_MODEL
     screen_ocr_hotkey: str = "Alt+Shift+T"
+    pipelines: list[dict[str, Any]] = field(default_factory=list)
+    watch_folders: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AppConfig:
@@ -239,6 +241,19 @@ class AppConfig:
         if raw_ocr_hotkey not in VALID_SCREEN_OCR_HOTKEYS:
             raw_ocr_hotkey = "Alt+Shift+T"
 
+        raw_pipelines = data.get("pipelines", [])
+        clean_pipelines = (
+            [dict(p) for p in raw_pipelines if isinstance(p, dict)]
+            if isinstance(raw_pipelines, list)
+            else []
+        )
+        raw_watches = data.get("watch_folders", [])
+        clean_watches = (
+            [dict(w) for w in raw_watches if isinstance(w, dict)]
+            if isinstance(raw_watches, list)
+            else []
+        )
+
         return cls(
             alt_hold_ms=hold_ms,
             preferred_doc_engine=pref,
@@ -273,6 +288,8 @@ class AppConfig:
             ollama_vision_model=raw_vision_model,
             ollama_text_model=raw_text_model,
             screen_ocr_hotkey=raw_ocr_hotkey,
+            pipelines=clean_pipelines,
+            watch_folders=clean_watches,
         )
 
     @classmethod

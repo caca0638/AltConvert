@@ -223,6 +223,12 @@ def create_nav_icon(name: str, color: str, size: int = 18) -> QIcon:
         p.drawLine(QPointF(s * 0.50, s * 0.70), QPointF(s * 0.84, s * 0.52))
         p.drawLine(QPointF(s * 0.16, s * 0.70), QPointF(s * 0.50, s * 0.86))
         p.drawLine(QPointF(s * 0.50, s * 0.86), QPointF(s * 0.84, s * 0.70))
+    elif name == "tools":
+        # Toolbox / 4-quadrant utility grid icon
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.16, s * 0.28, s * 0.28), 2.0, 2.0)
+        p.drawRoundedRect(QRectF(s * 0.56, s * 0.16, s * 0.28, s * 0.28), 2.0, 2.0)
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.56, s * 0.28, s * 0.28), 2.0, 2.0)
+        p.drawRoundedRect(QRectF(s * 0.56, s * 0.56, s * 0.28, s * 0.28), 2.0, 2.0)
     elif name == "folder":
         path = QPainterPath()
         path.moveTo(s * 0.14, s * 0.28)
@@ -378,6 +384,32 @@ def build_app_stylesheet(theme: str) -> str:
         border: 1px solid {p.border};
         border-radius: 6px;
         padding: 4px 8px;
+    }}
+    QTabWidget::pane {{
+        border: 1px solid {p.border};
+        border-radius: 10px;
+        background: {p.window_bg};
+        top: -1px;
+    }}
+    QTabBar::tab {{
+        background: {p.card_bg};
+        color: {p.text_muted};
+        border: 1px solid {p.border};
+        border-bottom: none;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
+        padding: 7px 14px;
+        margin-right: 4px;
+        font-weight: 600;
+    }}
+    QTabBar::tab:selected {{
+        background: {p.accent};
+        color: #FFFFFF;
+        border-color: {p.accent};
+    }}
+    QTabBar::tab:hover:!selected {{
+        background: {p.input_bg};
+        color: {p.text};
     }}
     QScrollBar:vertical {{
         background: transparent;
