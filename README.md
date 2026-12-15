@@ -17,16 +17,19 @@
 
 ---
 
-**AltConvert** turns any file on your Windows desktop into the format you need—**100% locally, with zero uploads, zero ads, and zero watermarks.**
-Select files in File Explorer or Desktop and **hold `Left Alt` (~300 ms)** to trigger a sleek radial menu, or use the full desktop app, Explorer right-click menu, or scriptable CLI.
+**AltConvert** turns any file on your Windows desktop into the format you need—**100% locally, with zero uploads, zero API keys, zero ads, and zero watermarks.**
+Select files in File Explorer or Desktop and **hold `Left Alt` (~300 ms)** to trigger a sleek radial menu, or use the full desktop app, **Tools & Automation Hub**, Explorer right-click menu, or scriptable CLI.
 
+<p align="center">
+  <img src="docs/images/demo_radial.gif" alt="AltConvert Interactive Demo" width="84%" />
+</p>
 <p align="center">
   <img src="docs/images/main_dark.png" alt="AltConvert Dark Mode" width="49%" />
   <img src="docs/images/main_light.png" alt="AltConvert Light Mode" width="49%" />
 </p>
 <p align="center">
-  <img src="docs/images/radial_menu.png" alt="AltConvert Radial Menu" width="38%" />
-  <img src="docs/images/ocr_studio.png" alt="AltConvert OCR Studio" width="59%" />
+  <img src="docs/images/tools_hub.png" alt="AltConvert Tools & Automation Hub" width="49%" />
+  <img src="docs/images/ocr_studio.png" alt="AltConvert OCR Studio" width="49%" />
 </p>
 
 ---
@@ -34,12 +37,17 @@ Select files in File Explorer or Desktop and **hold `Left Alt` (~300 ms)** to tr
 ## Highlights
 
 - **Left Alt Radial Menu:** Hold `Left Alt` over selected files in Windows Explorer (including Windows 11 multi-tab Explorer) or Desktop for instant 1-click conversion, PDF merging (`PDF+`), audio extraction, and compression.
+- **Tools & Automation Hub (`Ctrl+3`):**
+  - **PDF Toolkit:** Split PDFs (per page, fixed chunks, or custom ranges), reorder/delete pages, AES-256 encrypt/decrypt, and add centered diagonal watermarks with full Unicode font support.
+  - **Image & Privacy Tools:** Inspect and strip EXIF/GPS/XMP/PNG metadata cleanly and batch-resize images with aspect-ratio protection.
+  - **Custom Profiles / Pipelines:** Build multi-step offline conversion chains (strip EXIF → resize → convert → compress/watermark PDF) and run them on files or the active queue.
+  - **Watch Folders:** Automatically convert newly dropped files in watched folders with write-stability gating.
 - **47 Source Formats / 316 Conversion Pairs:** Images (incl. `HEIC`/`AVIF`/`SVG`/`JFIF`), PDF, `EPUB → PDF`, Office documents (`DOCX`/`XLSX`/`PPTX`/`ODT`/`RTF`), Markdown, structured data (`CSV`/`XLSX`/`JSON`), and full Video/Audio via FFmpeg.
-- **Offline OCR Studio & Screen Snipping (`Alt+Shift+T`):** Hybrid **Windows Media OCR + Tesseract + Local Ollama Vision (`glm-ocr` / `qwen3-vl`)** with OpenCV shadow/deskew preprocessing, region marking, searchable PDF creation, and local AI spelling cleanup with side-by-side Diff view.
+- **Offline OCR Studio & Screen Snipping (`Alt+Shift+T`):** Built-in **0 MB Windows Media OCR** works out-of-the-box on any Windows PC, with optional **Tesseract** and **Local Ollama Vision** (`glm-ocr` / `qwen3-vl`) for handwriting, OpenCV preprocessing, region marking, searchable PDF creation, and multilingual local AI spelling cleanup with side-by-side Diff view.
 - **Web Link → PDF & MP3:** Paste or drag browser URLs (or `.url` shortcuts) to render clean A4 PDFs via local Chromium/Edge headless or extract MP3 audio via local `yt-dlp` + FFmpeg.
-- **Quality & Compression Controls:** Configurable JPEG/WebP quality, MP3 bitrate (`128` / `192` / `256` / `320 kbps`), H.264 video compression presets (`CRF 30 / 26 / 21`), and PDF compression DPI (`96 / 150 / 220`).
-- **Multilingual UI (`EN` / `TR` / `ES`):** Auto-detects Windows language with instant switching in Settings.
-- **Privacy & Security First:** Zero telemetry. Optional tool downloads enforce HTTPS host allowlists, archive traversal checks, and SHA-256 verification.
+- **Quality & Compression Controls:** Configurable JPEG/WebP quality, MP3 bitrate (`128` / `192` / `256` / `320 kbps`), H.264/VP9 video quality presets (`CRF 30 / 26 / 21`), and PDF compression DPI (`96 / 150 / 220`).
+- **Live Multilingual UI (`EN` / `TR` / `ES`):** Auto-detects Windows language with instant, auto-saved switching across every tab, dialog, queue row, and tray menu.
+- **Privacy & Security First:** Zero telemetry, zero cloud AI keys. Optional tool downloads enforce HTTPS host allowlists, archive traversal checks, and SHA-256 verification.
 
 ---
 
@@ -49,11 +57,16 @@ Choose the option that fits your workflow (no Python installation required for p
 
 | Package | Best For | Notes |
 |---|---|---|
-| **Windows Installer (`AltConvert-v1.5.0-win64-setup.exe`)** | Everyday Windows users | Fast startup (`--onedir`), Start Menu & Desktop shortcuts, optional Explorer context menu & clean uninstall |
-| **Portable ZIP (`AltConvert-v1.5.0-win64-portable.zip`)** | USB / no-install setups | Unzip anywhere and launch `AltConvert.exe` immediately |
-| **Standalone EXE (`AltConvert-v1.5.0-win64.exe`)** | Single-file portability | Zero-dependency self-contained executable |
+| **Windows Installer (`AltConvert-v1.6.1-win64-setup.exe`)** | Everyday Windows users | Fast startup (`--onedir`), Start Menu & Desktop shortcuts, optional Explorer context menu & clean uninstall |
+| **Portable ZIP (`AltConvert-v1.6.1-win64-portable.zip`)** | USB / no-install setups | Unzip anywhere and launch `AltConvert.exe` immediately |
+| **Standalone EXE (`AltConvert-v1.6.1-win64.exe`)** | Single-file portability | Zero-dependency self-contained executable |
 
 Download binaries and verify integrity with `SHA256SUMS.txt` on the [**Releases**](https://github.com/caca0638/AltConvert/releases) page.
+
+> **Windows SmartScreen Note:** Because AltConvert is an independent open-source project without a paid commercial code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"* on first launch. You can verify the SHA-256 hash against `SHA256SUMS.txt` (or build from source), then click **More info → Run anyway**:
+> ```powershell
+> Get-FileHash .\AltConvert-v1.6.1-win64-setup.exe -Algorithm SHA256
+> ```
 
 ### Run from Source (Developers)
 
@@ -117,12 +130,21 @@ AltConvert.exe convert page1.png page2.pdf --merge --output-dir .\out
 AltConvert.exe convert https://example.com --target pdf
 AltConvert.exe convert https://example.com/audio.mp3 --target mp3
 
+# PDF Toolkit, Image Privacy & Custom Pipelines (v1.6+)
+AltConvert.exe pdf-tools split report.pdf --mode range --pages "1-3, 5" --output-dir .\split
+AltConvert.exe pdf-tools encrypt report.pdf --password "secret" --output locked.pdf
+AltConvert.exe pdf-tools watermark report.pdf --text "CONFIDENTIAL" --output marked.pdf
+AltConvert.exe image-tools photo.jpg --strip-metadata --max-width 1920 --target webp
+AltConvert.exe pipeline list
+AltConvert.exe pipeline run web_webp photo.jpg --output-dir .\out
+
 # Inspect engines, formats, diagnostics, and Explorer context menu
 AltConvert.exe engines
 AltConvert.exe formats --json
 AltConvert.exe doctor --json
 AltConvert.exe context-menu install
 AltConvert.exe --version
+# Also runnable via: python -m altconvert --help
 ```
 
 ---
@@ -135,7 +157,7 @@ AltConvert.exe --version
 | `Alt + Shift + T` (Global, configurable) | Capture Screen Region → OCR |
 | `Ctrl + O` | Add files to queue |
 | `Ctrl + L` | Focus Web URL bar |
-| `Ctrl + 1..5` | Switch tabs (Convert / OCR / History / Settings / Engines) |
+| `Ctrl + 1..6` | Switch tabs (Convert / OCR / Tools / History / Settings / Engines) |
 | `Ctrl + ,` | Open Settings |
 | `Delete` | Remove selected row from queue |
 | `F5` | Rescan local engines |

@@ -225,6 +225,7 @@ class WatchFolderService(QObject):
         self._pending_stability: dict[tuple[str, str], tuple[int, int]] = {}
         self._processed: dict[tuple[str, str], tuple[int, int]] = {}
         self._worker: _WatchJobWorker | None = None
+        self._retired_workers: list[_WatchJobWorker] = []
         self._running = False
 
     def rules(self) -> list[WatchFolderRule]:
@@ -240,9 +241,15 @@ class WatchFolderService(QObject):
     def stop(self) -> None:
         self._running = False
         self._timer.stop()
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.request_cancel()
-            self._worker.wait(3000)
+        workers: list[_WatchJobWorker] = list(self._retired_workers)
+        if self._worker is not None and self._worker not in workers:
+            workers.append(self._worker)
+        for w in workers:
+            if w.isRunning():
+                w.request_cancel()
+                w.wait(5000)
+        self._worker = None
+        self._retired_workers.clear()
 
     def reload_rules(self) -> None:
         """Refresh tracking when watch-folder rules change in Settings/Tools."""
@@ -346,13 +353,16 @@ class WatchFolderService(QObject):
         worker = _WatchJobWorker(jobs, self._registry, self._config, self)
         worker.item_succeeded.connect(self.file_converted.emit)
         worker.item_failed.connect(self.file_failed.emit)
-        worker.batch_done.connect(self._on_worker_done)
+        worker.finished.connect(lambda w=worker: self._on_worker_finished(w))
         self._worker = worker
+        self._retired_workers.append(worker)
         self.status_changed.emit(t("tools.watch_processing", count=len(jobs)))
         worker.start()
 
-    def _on_worker_done(self) -> None:
-        if self._worker is not None:
-            self._worker.deleteLater()
+    def _on_worker_finished(self, worker: _WatchJobWorker) -> None:
+        if self._worker is worker:
             self._worker = None
+        if worker in self._retired_workers:
+            self._retired_workers.remove(worker)
+        worker.deleteLater()
         self.status_changed.emit(t("tools.watch_watching"))

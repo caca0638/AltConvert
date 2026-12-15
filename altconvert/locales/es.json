@@ -433,5 +433,8 @@
   "ocr.msg_spdf_pct": "Generando PDF buscable... ({pct}%)",
   "ocr.msg_spdf_saved": "PDF buscable guardado: {name}",
   "ocr.msg_cancelled": "Operación OCR / IA cancelada.",
-  "ocr.msg_ready": "Listo — carga una imagen y dibuja un recuadro en cualquier zona."
+  "ocr.msg_ready": "Listo — carga una imagen y dibuja un recuadro en cualquier zona.",
+  "slice.compress_image": "REDUCIR",
+  "slice.extract_audio": "AUDIO",
+  "slice.extract_text": "TEXTO"
 }

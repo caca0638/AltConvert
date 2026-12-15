@@ -245,13 +245,15 @@ def test_watch_folder_service_stability_and_auto_conversion(qapp, tmp_path: Path
 
     def _on_conv(src_s: str, dst_s: str, rule_name: str) -> None:
         converted.append((src_s, dst_s, rule_name))
-        loop.quit()
 
     svc.file_converted.connect(_on_conv)
     assert svc.scan_now(require_stability=False) == 1
+    if svc._worker is not None:
+        svc._worker.finished.connect(loop.quit)
     QTimer.singleShot(5000, loop.quit)
     loop.exec()
     svc.stop()
+    qapp.processEvents()
 
     assert len(converted) == 1
     out_path = Path(converted[0][1])

@@ -948,18 +948,21 @@ class ToolsHubWidget(QWidget):
         self._status_lbl.setText(t("tools.processing"))
         worker = _TaskWorker(fn, self)
         worker.completed.connect(lambda ok, msg, out, w=worker: self._on_task_done(ok, msg, out, w))
+        worker.finished.connect(lambda w=worker: self._cleanup_worker(w))
         self._workers.append(worker)
         worker.start()
 
     def _on_task_done(
         self, ok: bool, msg: str, out_path: Path | None, worker: _TaskWorker
     ) -> None:
-        if worker in self._workers:
-            self._workers.remove(worker)
-        worker.deleteLater()
         self._emit_status(msg, kind="success" if ok else "error", out_path=out_path)
         if ok:
             self.history_updated.emit()
+
+    def _cleanup_worker(self, worker: _TaskWorker) -> None:
+        if worker in self._workers:
+            self._workers.remove(worker)
+        worker.deleteLater()
 
     def _emit_status(self, msg: str, *, kind: str = "info", out_path: Path | None = None) -> None:
         self._status_lbl.setText(msg)

@@ -186,7 +186,7 @@ def get_preset_slices(
                 engine_name="Pillow",
                 tooltip=t("preset.tip.compress_image"),
                 action="compress_image",
-                label="KÜÇÜLT",
+                label=t("slice.compress_image"),
             )
         )
     elif all(ext in VIDEO_FORMATS for ext in exts):
@@ -218,7 +218,7 @@ def get_preset_slices(
                     else t("preset.tip.extract_audio_mp3_missing")
                 ),
                 action="extract_audio_mp3",
-                label="SES AYIKLA",
+                label=t("slice.extract_audio"),
             )
         )
 
@@ -236,7 +236,7 @@ def get_preset_slices(
                     else t("preset.tip.extract_text_clipboard_missing")
                 ),
                 action="extract_text_clipboard",
-                label="METİN",
+                label=t("slice.extract_text"),
             )
         )
         presets.append(

@@ -433,5 +433,8 @@
   "ocr.msg_spdf_pct": "Building searchable PDF... ({pct}%)",
   "ocr.msg_spdf_saved": "Searchable PDF saved: {name}",
   "ocr.msg_cancelled": "OCR / AI operation cancelled.",
-  "ocr.msg_ready": "Ready — load an image and draw a box around any region."
+  "ocr.msg_ready": "Ready — load an image and draw a box around any region.",
+  "slice.compress_image": "SHRINK",
+  "slice.extract_audio": "AUDIO",
+  "slice.extract_text": "TEXT"
 }

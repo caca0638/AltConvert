@@ -433,5 +433,8 @@
   "ocr.msg_spdf_pct": "Aranabilir PDF hazırlanıyor... (%{pct})",
   "ocr.msg_spdf_saved": "Aranabilir PDF kaydedildi: {name}",
   "ocr.msg_cancelled": "OCR / AI işlemi iptal edildi.",
-  "ocr.msg_ready": "Hazır — görsel yükleyin ve istediğiniz alanın etrafına kutu çizin."
+  "ocr.msg_ready": "Hazır — görsel yükleyin ve istediğiniz alanın etrafına kutu çizin.",
+  "slice.compress_image": "KÜÇÜLT",
+  "slice.extract_audio": "SES AYIKLA",
+  "slice.extract_text": "METİN"
 }

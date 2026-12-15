@@ -9,7 +9,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 $Version = (uv run python -c "import altconvert; print(altconvert.__version__)").Trim()
-if (-not $Version) { $Version = "1.6.0" }
+if (-not $Version) { $Version = "1.6.1" }
 
 $running = Get-Process -Name "AltConvert" -ErrorAction SilentlyContinue
 if ($running) {
@@ -17,99 +17,15 @@ if ($running) {
     Start-Sleep -Milliseconds 600
 }
 
-$CommonArgs = @(
-    "--noconfirm",
-    "--windowed",
-    "--name", "AltConvert",
-    "--add-data", "altconvert\locales;altconvert\locales",
-    "--hidden-import", "win32com.client",
-    "--hidden-import", "win32gui",
-    "--hidden-import", "pythoncom",
-    "--hidden-import", "pywintypes",
-    "--hidden-import", "pynput.keyboard._win32",
-    "--hidden-import", "pynput.mouse._win32",
-    "--hidden-import", "pillow_heif",
-    "--hidden-import", "markdown",
-    "--hidden-import", "pdf2docx",
-    "--hidden-import", "docx",
-    "--hidden-import", "lxml",
-    "--hidden-import", "cv2",
-    "--hidden-import", "PySide6.QtSvg",
-    "--hidden-import", "PySide6.QtNetwork",
-    "--hidden-import", "altconvert.cli",
-    "--hidden-import", "altconvert.i18n",
-    "--hidden-import", "altconvert.crash_report",
-    "--hidden-import", "altconvert.shell_integration",
-    "--hidden-import", "altconvert.ipc",
-    "--hidden-import", "altconvert.engines.ocr_engine",
-    "--hidden-import", "altconvert.engines.ocr_preprocess",
-    "--hidden-import", "altconvert.engines.ocr_providers",
-    "--hidden-import", "altconvert.engines.ocr_postprocess",
-    "--hidden-import", "altconvert.engines._proc",
-    "--hidden-import", "altconvert.engines.web_pdf_engine",
-    "--hidden-import", "altconvert.engines.web_audio_engine",
-    "--hidden-import", "altconvert.engines.pdf_tools",
-    "--hidden-import", "altconvert.engines.image_tools",
-    "--hidden-import", "altconvert.pipelines",
-    "--hidden-import", "altconvert.watch_folder",
-    "--hidden-import", "altconvert.ui.queue_table",
-    "--hidden-import", "altconvert.ui.preview",
-    "--hidden-import", "altconvert.ui.ocr_tab",
-    "--hidden-import", "altconvert.ui.ocr_canvas",
-    "--hidden-import", "altconvert.ui.screen_ocr",
-    "--hidden-import", "altconvert.ui.onboarding",
-    "--hidden-import", "altconvert.ui.toast",
-    "--hidden-import", "altconvert.ui.tools_tab",
-    "--collect-submodules", "send2trash",
-    "--collect-submodules", "pdf2docx",
-    "--collect-submodules", "docx",
-    "--exclude-module", "PySide6.QtWebEngineCore",
-    "--exclude-module", "PySide6.QtWebEngineWidgets",
-    "--exclude-module", "PySide6.QtWebEngineQuick",
-    "--exclude-module", "PySide6.QtPdf",
-    "--exclude-module", "PySide6.QtPdfWidgets",
-    "--exclude-module", "PySide6.QtQml",
-    "--exclude-module", "PySide6.QtQuick",
-    "--exclude-module", "PySide6.QtQuickWidgets",
-    "--exclude-module", "PySide6.Qt3DCore",
-    "--exclude-module", "PySide6.Qt3DRender",
-    "--exclude-module", "PySide6.Qt3DInput",
-    "--exclude-module", "PySide6.QtMultimedia",
-    "--exclude-module", "PySide6.QtMultimediaWidgets",
-    "--exclude-module", "PySide6.QtCharts",
-    "--exclude-module", "PySide6.QtDesigner",
-    "--exclude-module", "PySide6.QtHelp",
-    "--exclude-module", "PySide6.QtLocation",
-    "--exclude-module", "PySide6.QtPositioning",
-    "--exclude-module", "PySide6.QtSensors",
-    "--exclude-module", "PySide6.QtSerialPort",
-    "--exclude-module", "PySide6.QtSql",
-    "--exclude-module", "PySide6.QtTest",
-    "--exclude-module", "PySide6.QtWebSockets",
-    "--exclude-module", "PySide6.QtXml",
-    "--exclude-module", "tkinter",
-    "--exclude-module", "unittest",
-    "--exclude-module", "pydoc",
-    "--exclude-module", "doctest",
-    "--exclude-module", "pytest",
-    "--exclude-module", "matplotlib",
-    "--exclude-module", "scipy"
-)
-
-if (Test-Path "$Root\assets\altconvert.ico") {
-    $CommonArgs += @("--icon", "assets\altconvert.ico")
-}
-if (Test-Path "$Root\assets\version_info.txt") {
-    $CommonArgs += @("--version-file", "assets\version_info.txt")
-}
-
+$SpecFile = Join-Path $Root "AltConvert.spec"
 $ReleaseDir = Join-Path $Root "dist\release"
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 $ReleaseArtifacts = @()
 
 if ($Mode -in @("onefile", "all")) {
     Write-Host "Building standalone onefile AltConvert.exe (v$Version)..."
-    uv run pyinstaller --onefile @CommonArgs main.py
+    $env:ALTCONVERT_BUILD_MODE = "onefile"
+    uv run pyinstaller --noconfirm $SpecFile
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller onefile failed with exit code $LASTEXITCODE"
     }
@@ -141,7 +57,8 @@ if ($Mode -in @("onefile", "all")) {
 
 if ($Mode -in @("portable", "installer", "all")) {
     Write-Host "Building fast-start onedir bundle (v$Version)..."
-    uv run pyinstaller --onedir @CommonArgs main.py
+    $env:ALTCONVERT_BUILD_MODE = "onedir"
+    uv run pyinstaller --noconfirm $SpecFile
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller onedir failed with exit code $LASTEXITCODE"
     }

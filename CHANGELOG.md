@@ -3,6 +3,15 @@
 All notable changes to **AltConvert** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.1] - 2026-12-16
+
+### Fixed
+- **WatchFolder & ToolsHub Thread Lifecycle:** Connected worker cleanup strictly to `QThread.finished` (instead of mid-`run()` custom signals) and ensured `WatchFolderService.stop()` drains retired workers cleanly, eliminating intermittent `QThread` shutdown crashes on multi-core Windows CI runners.
+
+### Changed
+- **Smaller Windows Installers & Portable Bundles:** Updated `AltConvert.spec` and `build_exe.ps1` to strip unused `pymupdf/layout` ONNX models, `pymupdf/mupdf-devel` headers, and unused Qt6 QML/Quick/Pdf/Multimedia DLLs & translations from packaged builds.
+- **Updated Multilingual Docs & Visuals:** Refreshed `README.md`, `README.tr.md`, and `README.es.md` with Tools & Automation Hub documentation, SmartScreen SHA-256 verification guidance, interactive `demo_radial.gif`, `tools_hub.png`, and `social_preview.png`.
+
 ## [1.6.0] - 2026-12-16
 
 ### Added

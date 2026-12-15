@@ -16,16 +16,19 @@
 
 ---
 
-**AltConvert**, Windows masaüstünüzdeki dosyaları **buluta yüklemeden, reklamsız ve tamamen çevrimdışı** şekilde saniyeler içinde dönüştürür.
-Dosya Gezgini veya Masaüstünde dosya seçip **`Sol Alt` tuşuna (~300 ms) basılı tutarak** açılan radyal menüyle anında dönüştürebilir, ya da masaüstü arayüzünü, sağ tık menüsünü ve CLI'yı kullanabilirsiniz.
+**AltConvert**, Windows masaüstünüzdeki dosyaları **buluta yüklemeden, API anahtarsız, reklamsız ve tamamen çevrimdışı** şekilde saniyeler içinde dönüştürür.
+Dosya Gezgini veya Masaüstünde dosya seçip **`Sol Alt` tuşuna (~300 ms) basılı tutarak** açılan radyal menüyle anında dönüştürebilir, ya da masaüstü arayüzünü, **Araçlar ve Otomasyon Merkezi**ni, sağ tık menüsünü ve CLI'yı kullanabilirsiniz.
 
+<p align="center">
+  <img src="docs/images/demo_radial.gif" alt="AltConvert Canlı Demo" width="84%" />
+</p>
 <p align="center">
   <img src="docs/images/main_dark.png" alt="AltConvert Koyu Tema" width="49%" />
   <img src="docs/images/main_light.png" alt="AltConvert Açık Tema" width="49%" />
 </p>
 <p align="center">
-  <img src="docs/images/radial_menu.png" alt="AltConvert Radyal Menü" width="38%" />
-  <img src="docs/images/ocr_studio.png" alt="AltConvert OCR Stüdyosu" width="59%" />
+  <img src="docs/images/tools_hub.png" alt="AltConvert Araçlar ve Otomasyon" width="49%" />
+  <img src="docs/images/ocr_studio.png" alt="AltConvert OCR Stüdyosu" width="49%" />
 </p>
 
 ---
@@ -33,12 +36,17 @@ Dosya Gezgini veya Masaüstünde dosya seçip **`Sol Alt` tuşuna (~300 ms) bas�
 ## Öne Çıkan Özellikler
 
 - **Sol Alt Radyal Menü:** Windows 10/11 (çok sekmeli Gezgin dahil) veya Masaüstünde seçili dosyalar üzerinde `Sol Alt` ile tek hamlede dönüştürme, `PDF+` birleştirme, ses ayıklama ve sıkıştırma.
+- **Araçlar ve Otomasyon Merkezi (`Ctrl+3`):**
+  - **PDF Araçları:** PDF bölme (sayfa başı, sabit paket veya aralık), sayfa sıralama/silme, AES-256 şifreleme/şifre kaldırma ve tam Türkçe Unicode destekli çapraz filigran ekleme.
+  - **Görsel ve Gizlilik Araçları:** EXIF/GPS/XMP/PNG üst verisi tarama ve pikseli koruyarak temizleme, en-boy oranı korumalı toplu boyutlandırma.
+  - **Özel Profiller / Boru Hatları (Pipelines):** Çok adımlı çevrimdışı zincirler (EXIF temizle → boyutlandır → dönüştür → PDF sıkıştır/filigranla) oluşturup dosyalara veya aktif kuyruğa uygulayın.
+  - **İzlenen Klasörler (Watch Folders):** Seçili klasöre düşen yeni dosyaları yazma kararlılığı kontrolüyle otomatik dönüştürün.
 - **47 Kaynak Format / 316 Dönüşüm Çifti:** Görseller (`HEIC`/`AVIF`/`SVG`/`JFIF` dahil), `PDF`, `EPUB → PDF`, Ofis belgeleri (`DOCX`/`XLSX`/`PPTX`/`ODT`/`RTF`), Markdown, veri (`CSV`/`XLSX`/`JSON`) ve FFmpeg ile tüm video/ses formatları.
-- **Çevrimdışı OCR Stüdyosu ve Ekran Yakalama (`Alt+Shift+T`):** Hibrit **Windows Media OCR + Tesseract + Yerel Ollama Vision**, OpenCV gölge/eğim düzeltme, alan seçimi, aranabilir PDF üretimi ve yerel AI Türkçe yazım toparlama (yan yana Fark görünümüyle).
+- **Çevrimdışı OCR Stüdyosu ve Ekran Yakalama (`Alt+Shift+T`):** Her Windows PC'de kurulumsuz çalışan **0 MB Windows Media OCR** + isteğe bağlı **Tesseract** ve **Yerel Ollama Vision**, OpenCV gölge/eğim düzeltme, alan seçimi, aranabilir PDF üretimi ve çok dilli yerel AI yazım toparlama (yan yana Fark görünümüyle).
 - **Web Link → PDF ve MP3:** Tarayıcı linklerini veya `.url` kısayollarını sürükleyip yerel Edge/Chrome ile temiz A4 PDF veya `yt-dlp` + FFmpeg ile MP3 dosyasına çevirin.
 - **Kalite ve Sıkıştırma Kontrolleri:** Ayarlanabilir JPEG/WebP kalitesi, MP3 bit hızı (`128`/`192`/`256`/`320 kbps`), video sıkıştırma profili (`CRF 30/26/21`) ve PDF sıkıştırma DPI (`96/150/220`).
-- **Çoklu Dil Desteği (`TR` / `EN` / `ES`):** Türkçe, İngilizce ve İspanyolca tam arayüz desteği.
-- **Gizlilik Odaklı:** Sıfır telemetri. İsteğe bağlı araç indirmelerinde yalnızca resmi HTTPS kaynakları, arşiv güvenlik denetimi ve SHA-256 doğrulaması uygulanır.
+- **Canlı Çoklu Dil Desteği (`TR` / `EN` / `ES`):** Türkçe, İngilizce ve İspanyolca tam arayüz desteği (tüm sekmelerde, kuyrukta, diyaloglarda ve sistem tepsisinde anında geçiş).
+- **Gizlilik Odaklı:** Sıfır telemetri, sıfır bulut API anahtarı. İsteğe bağlı araç indirmelerinde yalnızca resmi HTTPS kaynakları, arşiv güvenlik denetimi ve SHA-256 doğrulaması uygulanır.
 
 ---
 
@@ -48,9 +56,14 @@ Hazır Windows paketleri Python kurulumu gerektirmez — her Windows 10/11 bilgi
 
 | Paket | Kimler İçin | Özellikler |
 |---|---|---|
-| **Windows Kurulum (`AltConvert-v1.5.0-win64-setup.exe`)** | Günlük kullanıcılar | Hızlı açılış (`--onedir`), Başlat Menüsü & Masaüstü kısayolu, opsiyonel sağ tık menüsü ve temiz kaldırma |
-| **Taşınabilir ZIP (`AltConvert-v1.5.0-win64-portable.zip`)** | Kurulumsuz / USB kullanım | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
-| **Tek Dosya EXE (`AltConvert-v1.5.0-win64.exe`)** | Tek dosya taşınabilirlik | Bağımsız tek çalıştırılabilir dosya |
+| **Windows Kurulum (`AltConvert-v1.6.1-win64-setup.exe`)** | Günlük kullanıcılar | Hızlı açılış (`--onedir`), Başlat Menüsü & Masaüstü kısayolu, opsiyonel sağ tık menüsü ve temiz kaldırma |
+| **Taşınabilir ZIP (`AltConvert-v1.6.1-win64-portable.zip`)** | Kurulumsuz / USB kullanım | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
+| **Tek Dosya EXE (`AltConvert-v1.6.1-win64.exe`)** | Tek dosya taşınabilirlik | Bağımsız tek çalıştırılabilir dosya |
+
+> **Windows SmartScreen Notu:** AltConvert bağımsız bir açık kaynak projedir; ticari kod imzalama sertifikası henüz bulunmadığı için ilk çalıştırmada *"Windows bilgisayarınızı korudu"* uyarısı çıkabilir. İndirdiğiniz dosyanın SHA-256 özetini `SHA256SUMS.txt` ile doğruladıktan sonra **Ek bilgi → Yine de çalıştır** seçebilirsiniz:
+> ```powershell
+> Get-FileHash .\AltConvert-v1.6.1-win64-setup.exe -Algorithm SHA256
+> ```
 
 ### Kaynaktan Çalıştırma (Geliştiriciler)
 
@@ -81,6 +94,9 @@ uv run pytest -v
 AltConvert.exe convert belge.epub rapor.md --target pdf --output-dir .\cikti
 AltConvert.exe convert ses.wav --target mp3 --bitrate 320k --json
 AltConvert.exe convert sayfa1.png sayfa2.pdf --merge
+AltConvert.exe pdf-tools watermark rapor.pdf --text "GİZLİ" --output filigranli.pdf
+AltConvert.exe image-tools foto.jpg --strip-metadata --max-width 1920 --target webp
+AltConvert.exe pipeline run web_webp foto.jpg --output-dir .\cikti
 AltConvert.exe formats --json
 AltConvert.exe doctor --json
 AltConvert.exe context-menu install

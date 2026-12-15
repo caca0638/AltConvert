@@ -52,7 +52,7 @@ jobs:
           $tmp = Join-Path $env:RUNNER_TEMP "altconvert_smoke"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           $md = Join-Path $tmp "smoke.md"
-          Set-Content -Path $md -Value "# AltConvert 1.5.0`n`nRelease smoke test." -Encoding UTF8
+          Set-Content -Path $md -Value "# AltConvert Release`n`nRelease smoke test." -Encoding UTF8
 
           $p1 = Start-Process -FilePath '.\AltConvert.exe' -ArgumentList '--version' -Wait -PassThru -NoNewWindow
           if ($p1.ExitCode -ne 0) { throw "--version failed with rc=$($p1.ExitCode)" }
