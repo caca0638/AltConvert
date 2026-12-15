@@ -798,7 +798,11 @@ def test_pdf_ocr_midrun_cancel_and_async_rotated_searchable_pdf_ui(
                 pdf_worker.finished.connect(loop.quit)
                 QTimer.singleShot(5000, loop.quit)
                 loop.exec()
-                pdf_worker.wait(1000)
+                qapp.processEvents()
+                from shiboken6 import isValid
+
+                if isValid(pdf_worker):
+                    pdf_worker.wait(1000)
 
             assert studio._save_pdf_btn.isEnabled()
             assert studio._cancel_ocr_btn.isHidden()
