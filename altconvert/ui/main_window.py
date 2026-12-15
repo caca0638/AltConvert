@@ -862,6 +862,8 @@ class MainWindow(QMainWindow):
                 continue
             w = item.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
     def _rebuild_target_buttons(self) -> None:
@@ -904,18 +906,20 @@ class MainWindow(QMainWindow):
             self._targets_grid.addWidget(btn, idx // 4, idx % 4)
 
         if presets:
-            lbl = QLabel("Hazır Profiller:", self)
+            card_parent = self._targets_host.parentWidget() or self
+            lbl = QLabel(t("convert.presets_label"), card_parent)
             lbl.setProperty("muted", "true")
             self._presets_row.addWidget(lbl)
             for ps in presets:
-                text = ps.tooltip.split("(")[0].strip()
-                btn = QPushButton(f"{ps.display_label} — {text}", self)
+                preset_key = f"preset.{ps.action}"
+                short_label = t(preset_key, default=ps.display_label)
+                btn = QPushButton(short_label, card_parent)
                 btn.setToolTip(ps.tooltip)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 p_accent = get_format_accent(ps.ext, ps.action)
                 if ps.enabled:
                     btn.setStyleSheet(
-                        f"QPushButton {{ border-left: 3px solid {p_accent}; }}"
+                        f"QPushButton {{ border-left: 3px solid {p_accent}; font-weight: 600; }}"
                         f"QPushButton:hover {{ border-color: {p_accent}; }}"
                     )
                 btn.clicked.connect(lambda _=False, s=ps: self._emit_conversion(s))
