@@ -216,6 +216,26 @@ def test_cli_version_formats_doctor_and_merge_json(tmp_path: Path, capsys) -> No
     assert doc_payload["version"] == __version__
     assert "engines" in doc_payload
 
+    # Regression: non-Turkish cp1252 Windows piped stdout must never raise UnicodeEncodeError
+    import io
+    import sys
+
+    from altconvert.cli import _ensure_utf8_streams
+
+    raw_buf = io.BytesIO()
+    cp1252_stream = io.TextIOWrapper(raw_buf, encoding="cp1252", errors="strict")
+    orig_stdout = sys.stdout
+    try:
+        sys.stdout = cp1252_stream
+        _ensure_utf8_streams()
+        assert run_cli(["--version"]) == 0
+        assert run_cli(["doctor", "--json"]) == 0
+        cp1252_stream.flush()
+    finally:
+        sys.stdout = orig_stdout
+    decoded = raw_buf.getvalue().decode("utf-8")
+    assert __author__ in decoded
+
     img1 = tmp_path / "p1.png"
     img2 = tmp_path / "p2.png"
     Image.new("RGB", (32, 32), "navy").save(img1)

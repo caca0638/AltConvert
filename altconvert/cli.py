@@ -33,8 +33,19 @@ from altconvert.shell_integration import (
 from altconvert.worker import unique_output_path
 
 
+def _ensure_utf8_streams() -> None:
+    """Reconfigure existing stdout/stderr to UTF-8 so cp1252 Windows never crashes on Unicode."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def _attach_console() -> bool:
     """Attach to parent console and bind UTF-8 stdout/stderr when running from --windowed builds."""
+    attached = False
     try:
         kernel32 = ctypes.windll.kernel32
         attached = bool(kernel32.AttachConsole(-1))
@@ -46,15 +57,12 @@ def _attach_console() -> bool:
                 pass
             if sys.stdout is None:
                 sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace")
-            elif hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8", errors="replace")
             if sys.stderr is None:
                 sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace")
-            elif hasattr(sys.stderr, "reconfigure"):
-                sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-        return attached
     except Exception:
-        return False
+        attached = False
+    _ensure_utf8_streams()
+    return attached
 
 
 def _configure_ocr(eng: OcrEngine, cfg: AppConfig) -> OcrEngine:

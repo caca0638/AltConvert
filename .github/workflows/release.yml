@@ -47,10 +47,28 @@ jobs:
 
       - name: Smoke test standalone AltConvert.exe
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          .\AltConvert.exe --version
-          .\AltConvert.exe formats --json | Out-Null
-          .\AltConvert.exe doctor --json | Out-Null
+          $tmp = Join-Path $env:RUNNER_TEMP "altconvert_smoke"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $md = Join-Path $tmp "smoke.md"
+          Set-Content -Path $md -Value "# AltConvert 1.5.0`n`nRelease smoke test." -Encoding UTF8
+
+          $p1 = Start-Process -FilePath '.\AltConvert.exe' -ArgumentList '--version' -Wait -PassThru -NoNewWindow
+          if ($p1.ExitCode -ne 0) { throw "--version failed with rc=$($p1.ExitCode)" }
+
+          $p2 = Start-Process -FilePath '.\AltConvert.exe' -ArgumentList @('formats', '--json') -Wait -PassThru -NoNewWindow
+          if ($p2.ExitCode -ne 0) { throw "formats --json failed with rc=$($p2.ExitCode)" }
+
+          $p3 = Start-Process -FilePath '.\AltConvert.exe' -ArgumentList @('doctor', '--json') -Wait -PassThru -NoNewWindow
+          if ($p3.ExitCode -ne 0) { throw "doctor --json failed with rc=$($p3.ExitCode)" }
+
+          $p4 = Start-Process -FilePath '.\AltConvert.exe' -ArgumentList @('convert', $md, '--target', 'pdf', '--output-dir', $tmp) -Wait -PassThru -NoNewWindow
+          $pdf = Join-Path $tmp "smoke.pdf"
+          if ($p4.ExitCode -ne 0 -or -not (Test-Path $pdf) -or (Get-Item $pdf).Length -le 0) {
+            throw "convert smoke.md -> pdf failed (rc=$($p4.ExitCode))"
+          }
+          Write-Host "Smoke test passed: smoke.pdf ($((Get-Item $pdf).Length) bytes)"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
