@@ -53,7 +53,7 @@ jobs:
           .\AltConvert.exe doctor --json | Out-Null
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: altconvert-windows-release
           path: dist/release/*
