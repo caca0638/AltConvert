@@ -1,0 +1,416 @@
+"""Headless scriptable CLI for AltConvert conversions, engines, and context menu."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from altconvert import __app_name__, __author__, __license__, __version__
+from altconvert.config import AppConfig
+from altconvert.crash_report import collect_diagnostics, format_diagnostics_text
+from altconvert.engines import ConversionError
+from altconvert.engines.ffmpeg_engine import FFmpegEngine
+from altconvert.engines.ocr_engine import OcrEngine
+from altconvert.engines.pillow_engine import PillowEngine
+from altconvert.engines.pymupdf_engine import merge_files_to_pdf
+from altconvert.engines.web_audio_engine import WebAudioEngine
+from altconvert.engines.web_pdf_engine import (
+    WebPdfEngine,
+    is_web_url,
+    normalize_web_url,
+    suggest_filename_for_url,
+)
+from altconvert.registry import CONVERSION_RULES, create_default_registry
+from altconvert.shell_integration import (
+    install_context_menu,
+    is_context_menu_installed,
+    uninstall_context_menu,
+)
+from altconvert.worker import unique_output_path
+
+
+def _attach_console() -> bool:
+    """Attach to parent console and bind UTF-8 stdout/stderr when running from --windowed builds."""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        attached = bool(kernel32.AttachConsole(-1))
+        if attached:
+            try:
+                kernel32.SetConsoleOutputCP(65001)
+                kernel32.SetConsoleCP(65001)
+            except Exception:
+                pass
+            if sys.stdout is None:
+                sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace")
+            elif hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            if sys.stderr is None:
+                sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace")
+            elif hasattr(sys.stderr, "reconfigure"):
+                sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        return attached
+    except Exception:
+        return False
+
+
+def _configure_ocr(eng: OcrEngine, cfg: AppConfig) -> OcrEngine:
+    """Return an isolated OcrEngine configured with user OCR settings."""
+    return eng.with_config(
+        language=cfg.ocr_language,
+        enhance_contrast=cfg.ocr_enhance_contrast,
+        provider=cfg.ocr_provider,
+        preprocess_mode=cfg.ocr_preprocess_mode,
+        ollama_base_url=cfg.ollama_base_url,
+        ollama_vision_model=cfg.ollama_vision_model,
+    )
+
+
+def _print_help() -> None:
+    print(
+        f"{__app_name__} v{__version__} CLI\n"
+        "Usage / Kullanım:\n"
+        "  altconvert convert <file_or_url...> --target <ext> [--output-dir <dir>]\n"
+        "                     [--overwrite] [--merge] [--quality <60-100>]\n"
+        "                     [--bitrate <128k|192k|256k|320k>] [--json]\n"
+        "  altconvert engines\n"
+        "  altconvert formats [--json]\n"
+        "  altconvert doctor [--json]\n"
+        "  altconvert context-menu <install|uninstall|status>\n"
+        "  altconvert --version"
+    )
+
+
+def run_cli(args: list[str]) -> int:
+    """Execute AltConvert CLI command and return process exit code."""
+    if not args or "--help" in args or "-h" in args:
+        _print_help()
+        return 0
+
+    cmd = args[0].lower()
+
+    if cmd in ("--version", "-v", "version"):
+        print(f"{__app_name__} {__version__} ({__license__}) — {__author__}")
+        return 0
+
+    if cmd == "formats":
+        as_json = "--json" in args[1:]
+        if as_json:
+            payload = {
+                "source_count": len(CONVERSION_RULES),
+                "pair_count": sum(len(v) for v in CONVERSION_RULES.values()),
+                "formats": {k: sorted(v.keys()) for k, v in sorted(CONVERSION_RULES.items())},
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            total_pairs = sum(len(v) for v in CONVERSION_RULES.values())
+            print(
+                f"{__app_name__} v{__version__}: "
+                f"{len(CONVERSION_RULES)} source formats, {total_pairs} pairs"
+            )
+            for src_fmt, targets in sorted(CONVERSION_RULES.items()):
+                print(f"  {src_fmt:6s} -> {', '.join(sorted(targets.keys()))}")
+        return 0
+
+    if cmd == "doctor":
+        as_json = "--json" in args[1:]
+        cfg = AppConfig.load()
+        registry = create_default_registry()
+        if as_json:
+            print(json.dumps(collect_diagnostics(cfg, registry), indent=2, ensure_ascii=False))
+        else:
+            print(format_diagnostics_text(cfg, registry))
+        return 0
+
+    if cmd == "engines":
+        registry = create_default_registry()
+        for eng in registry.all_engines():
+            state = "Hazır" if registry.is_available(eng.id) else "Kurulu değil"
+            print(f"{eng.id:12s} | {eng.display_name:24s} | {state}")
+        return 0
+
+    if cmd == "context-menu":
+        if len(args) < 2:
+            print("Kullanım: altconvert context-menu <install|uninstall|status>", file=sys.stderr)
+            return 2
+        sub = args[1].lower()
+        if sub == "install":
+            ok, msg = install_context_menu()
+            print(msg)
+            return 0 if ok else 1
+        if sub == "uninstall":
+            ok, msg = uninstall_context_menu()
+            print(msg)
+            return 0 if ok else 1
+        if sub == "status":
+            installed = is_context_menu_installed()
+            print("Kurulu" if installed else "Kurulu değil")
+            return 0
+        print(f"Bilinmeyen alt komut: {sub}", file=sys.stderr)
+        return 2
+
+    if cmd == "convert":
+        target: str | None = None
+        output_dir: Path | None = None
+        overwrite = False
+        merge_pdf = False
+        as_json = False
+        quality_override: int | None = None
+        bitrate_override: str | None = None
+        input_files: list[Path] = []
+        input_urls: list[str] = []
+
+        idx = 1
+        while idx < len(args):
+            arg = args[idx]
+            if arg in ("--target", "-t"):
+                if idx + 1 >= len(args):
+                    print("Hata: --target değeri eksik.", file=sys.stderr)
+                    return 2
+                target = args[idx + 1].lower().lstrip(".")
+                idx += 2
+            elif arg in ("--output-dir", "-o"):
+                if idx + 1 >= len(args):
+                    print("Hata: --output-dir değeri eksik.", file=sys.stderr)
+                    return 2
+                output_dir = Path(args[idx + 1])
+                idx += 2
+            elif arg == "--overwrite":
+                overwrite = True
+                idx += 1
+            elif arg == "--merge":
+                merge_pdf = True
+                idx += 1
+            elif arg == "--json":
+                as_json = True
+                idx += 1
+            elif arg == "--quality":
+                if idx + 1 >= len(args):
+                    print("Hata: --quality değeri eksik.", file=sys.stderr)
+                    return 2
+                try:
+                    quality_override = max(60, min(100, int(args[idx + 1])))
+                except ValueError:
+                    print("Hata: --quality 60-100 arası tam sayı olmalı.", file=sys.stderr)
+                    return 2
+                idx += 2
+            elif arg == "--bitrate":
+                if idx + 1 >= len(args):
+                    print("Hata: --bitrate değeri eksik.", file=sys.stderr)
+                    return 2
+                br_raw = args[idx + 1].strip().lower()
+                if not br_raw.endswith("k"):
+                    br_raw += "k"
+                if br_raw not in {"128k", "192k", "256k", "320k"}:
+                    print("Hata: --bitrate 128k, 192k, 256k veya 320k olmalı.", file=sys.stderr)
+                    return 2
+                bitrate_override = br_raw
+                idx += 2
+            elif arg.startswith("-"):
+                print(f"Bilinmeyen bayrak: {arg}", file=sys.stderr)
+                return 2
+            elif is_web_url(arg) and not Path(arg).exists():
+                input_urls.append(normalize_web_url(arg))
+                idx += 1
+            else:
+                input_files.append(Path(arg))
+                idx += 1
+
+        if merge_pdf and not target:
+            target = "pdf"
+
+        if not target or (not input_files and not input_urls):
+            print(
+                "Kullanım: altconvert convert <dosya_veya_url...> --target <uzantı>",
+                file=sys.stderr,
+            )
+            return 2
+
+        if input_urls and target not in ("pdf", "mp3"):
+            print(
+                f"Hata: İnternet linkleri yalnızca --target pdf veya mp3 destekler "
+                f"(istenen: {target}).",
+                file=sys.stderr,
+            )
+            return 1
+
+        for src in input_files:
+            if not src.is_file():
+                print(f"Hata: Dosya bulunamadı: {src}", file=sys.stderr)
+                return 2
+
+        cfg = AppConfig.load()
+        eff_quality = quality_override if quality_override is not None else cfg.image_quality
+        eff_bitrate = bitrate_override if bitrate_override is not None else cfg.audio_bitrate
+        registry = create_default_registry()
+        had_failure = False
+        results_log: list[dict[str, object]] = []
+
+        if merge_pdf and input_files:
+            dst_dir = output_dir if output_dir is not None else input_files[0].parent
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            anchor = dst_dir / "birlestirilmis.pdf"
+            dst = anchor if overwrite else unique_output_path(anchor, "pdf", output_dir=dst_dir)
+            try:
+                merge_files_to_pdf(input_files, dst)
+                results_log.append(
+                    {
+                        "ok": True,
+                        "action": "merge",
+                        "inputs": [str(p) for p in input_files],
+                        "output": str(dst),
+                    }
+                )
+                if not as_json:
+                    print(f"OK: {len(input_files)} files -> {dst}")
+            except Exception as exc:
+                results_log.append({"ok": False, "action": "merge", "error": str(exc)})
+                if not as_json:
+                    print(f"Hata (merge): {exc}", file=sys.stderr)
+                had_failure = True
+            if as_json:
+                print(
+                    json.dumps(
+                        {"ok": not had_failure, "results": results_log},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            return 1 if had_failure else 0
+
+        for url in input_urls:
+            dst_dir = output_dir if output_dir is not None else Path.cwd()
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            suggested = suggest_filename_for_url(url, ext=target)
+            anchor = dst_dir / suggested
+            dst = (
+                anchor
+                if overwrite
+                else unique_output_path(anchor, target, output_dir=dst_dir)
+            )
+            try:
+                if target == "mp3":
+                    existing_audio = registry.get_engine("web_audio")
+                    audio_eng = (
+                        existing_audio
+                        if isinstance(existing_audio, WebAudioEngine)
+                        else WebAudioEngine()
+                    )
+                    audio_eng.convert_url_to_mp3(url, dst, audio_bitrate=eff_bitrate)
+                else:
+                    existing_web = registry.get_engine("web_pdf")
+                    web_eng = (
+                        existing_web
+                        if isinstance(existing_web, WebPdfEngine)
+                        else WebPdfEngine()
+                    )
+                    web_eng.convert_url_to_pdf(url, dst)
+                results_log.append({"ok": True, "source": url, "output": str(dst)})
+                if not as_json:
+                    print(f"OK: {url} -> {dst}")
+            except ConversionError as exc:
+                results_log.append({"ok": False, "source": url, "error": str(exc)})
+                if not as_json:
+                    print(f"Hata ({url}): {exc}", file=sys.stderr)
+                had_failure = True
+            except Exception as exc:
+                results_log.append({"ok": False, "source": url, "error": str(exc)})
+                if not as_json:
+                    print(f"Beklenmeyen hata ({url}): {exc}", file=sys.stderr)
+                had_failure = True
+
+        for src in input_files:
+            src_ext = src.suffix.lower().lstrip(".")
+            candidates = CONVERSION_RULES.get(src_ext, {}).get(target, ())
+            engine = registry.resolve_engine(
+                src_ext,
+                target,
+                candidate_ids=candidates,
+                preferred_doc_engine=cfg.preferred_doc_engine,
+            )
+            if engine is None:
+                msg = f"Desteklenmeyen veya motoru eksik dönüşüm: {src_ext} -> {target}"
+                results_log.append({"ok": False, "source": str(src), "error": msg})
+                if not as_json:
+                    print(f"Hata: {msg}", file=sys.stderr)
+                had_failure = True
+                continue
+            if isinstance(engine, OcrEngine):
+                engine = _configure_ocr(engine, cfg)
+
+            dst_dir = output_dir if output_dir is not None else src.parent
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst = (
+                dst_dir / f"{src.stem}.{target}"
+                if overwrite
+                else unique_output_path(src, target, output_dir=dst_dir)
+            )
+            same_file = src.resolve() == dst.resolve()
+            work_dst = dst
+            if same_file:
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=f".{src.stem}_", suffix=f".{target}", dir=str(dst_dir)
+                )
+                os.close(fd)
+                work_dst = Path(tmp_name)
+                work_dst.unlink(missing_ok=True)
+            try:
+                if isinstance(engine, PillowEngine):
+                    engine.convert(src, work_dst, quality=eff_quality)
+                elif isinstance(engine, FFmpegEngine):
+                    engine.convert_cancellable(src, work_dst, audio_bitrate=eff_bitrate)
+                else:
+                    engine.convert(src, work_dst)
+                if (
+                    src_ext == "pdf"
+                    and target == "txt"
+                    and engine.id == "pymupdf"
+                    and work_dst.is_file()
+                    and not work_dst.read_text(encoding="utf-8", errors="ignore").strip()
+                ):
+                    ocr_eng = registry.get_engine("ocr")
+                    fb_ready = False
+                    if isinstance(ocr_eng, OcrEngine):
+                        configured_ocr = _configure_ocr(ocr_eng, cfg)
+                        fb_ready = configured_ocr.is_available()
+                        if fb_ready:
+                            configured_ocr.convert(src, work_dst)
+                    if not fb_ready:
+                        work_dst.unlink(missing_ok=True)
+                        raise ConversionError(
+                            "PDF taranmış (metin katmanı yok) ve OCR motoru kurulu değil."
+                        )
+                if same_file:
+                    os.replace(work_dst, dst)
+                results_log.append({"ok": True, "source": str(src), "output": str(dst)})
+                if not as_json:
+                    print(f"OK: {src.name} -> {dst}")
+            except ConversionError as exc:
+                if same_file:
+                    work_dst.unlink(missing_ok=True)
+                results_log.append({"ok": False, "source": str(src), "error": str(exc)})
+                if not as_json:
+                    print(f"Hata ({src.name}): {exc}", file=sys.stderr)
+                had_failure = True
+            except Exception as exc:
+                if same_file:
+                    work_dst.unlink(missing_ok=True)
+                results_log.append({"ok": False, "source": str(src), "error": str(exc)})
+                if not as_json:
+                    print(f"Beklenmeyen hata ({src.name}): {exc}", file=sys.stderr)
+                had_failure = True
+        if as_json:
+            print(
+                json.dumps(
+                    {"ok": not had_failure, "results": results_log},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        return 1 if had_failure else 0
+
+    print(f"Bilinmeyen komut: {cmd}", file=sys.stderr)
+    return 2

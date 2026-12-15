@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows Binaries & Publish Release
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      ALTCONVERT_DISABLE_FILE_LOG: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        run: uv sync --extra dev --python 3.12
+
+      - name: Verify lint, types & tests
+        run: |
+          uv run ruff check .
+          uv run mypy altconvert main.py
+          uv run pytest -v
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Standalone EXE, Portable ZIP & Installer
+        shell: pwsh
+        run: .\build_exe.ps1 -Mode all -SkipShortcut
+
+      - name: Smoke test standalone AltConvert.exe
+        shell: pwsh
+        run: |
+          .\AltConvert.exe --version
+          .\AltConvert.exe formats --json | Out-Null
+          .\AltConvert.exe doctor --json | Out-Null
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: altconvert-windows-release
+          path: dist/release/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/release/AltConvert-*-win64.exe
+            dist/release/AltConvert-*-win64-portable.zip
+            dist/release/AltConvert-*-win64-setup.exe
+            dist/release/SHA256SUMS.txt

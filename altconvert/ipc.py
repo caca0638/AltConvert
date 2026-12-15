@@ -1,0 +1,114 @@
+"""Single-instance IPC via QLocalServer / QLocalSocket."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, Signal
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+DEFAULT_SERVER_NAME = "AltConvert_SingleInstance_IPC"
+
+
+class SingleInstanceServer(QLocalServer):
+    """Receives file lists and commands from secondary launches / context menu."""
+
+    files_received = Signal(list)
+    action_received = Signal(str, list)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.newConnection.connect(self._on_new_connection)
+
+    def start(self, server_name: str = DEFAULT_SERVER_NAME) -> bool:
+        QLocalServer.removeServer(server_name)
+        return self.listen(server_name)
+
+    def handle_pending(self) -> None:
+        if not self.hasPendingConnections():
+            self.waitForNewConnection(50)
+        self._on_new_connection()
+
+    def _on_new_connection(self) -> None:
+        while self.hasPendingConnections():
+            socket = self.nextPendingConnection()
+            if socket is None:
+                continue
+            buf = bytearray()
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                if socket.bytesAvailable() > 0:
+                    buf.extend(bytes(socket.readAll().data()))
+                    if b"\n" in buf:
+                        break
+                elif not socket.waitForReadyRead(40):
+                    if buf:
+                        break
+            raw_msg = bytes(buf).strip()
+            ok = False
+            if raw_msg:
+                try:
+                    payload = json.loads(raw_msg.decode("utf-8"))
+                    if isinstance(payload, dict):
+                        action = str(payload.get("action", "open"))
+                        files = [Path(p) for p in payload.get("files", []) if p]
+                        self.files_received.emit(files)
+                        self.action_received.emit(action, files)
+                        ok = True
+                except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+                    ok = False
+            socket.write(b"ACK" if ok else b"ERR")
+            socket.flush()
+            socket.waitForBytesWritten(100)
+            socket.close()
+
+
+def send_files_to_running_instance(
+    files: list[Path],
+    action: str = "open",
+    server_name: str = DEFAULT_SERVER_NAME,
+    server_ref: SingleInstanceServer | None = None,
+    retries: int = 1,
+    retry_delay_ms: int = 120,
+) -> bool:
+    """Send file list to an existing AltConvert IPC server; return True on ACK."""
+    attempts = max(1, int(retries))
+    payload = (
+        json.dumps(
+            {"action": action, "files": [str(f) for f in files]},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    for attempt in range(attempts):
+        socket = QLocalSocket()
+        socket.connectToServer(server_name)
+        if not socket.waitForConnected(500):
+            socket.close()
+            if attempt + 1 < attempts:
+                time.sleep(retry_delay_ms / 1000.0)
+                continue
+            return False
+
+        socket.write(payload)
+        socket.flush()
+        socket.waitForBytesWritten(500)
+        if server_ref is not None:
+            server_ref.handle_pending()
+        app = QCoreApplication.instance()
+        deadline = time.monotonic() + 0.5
+        while socket.bytesAvailable() < 3 and time.monotonic() < deadline:
+            if app is not None:
+                app.processEvents()
+            if socket.bytesAvailable() >= 3:
+                break
+            socket.waitForReadyRead(15)
+        ack = bytes(socket.readAll().data())
+        socket.close()
+        if ack.startswith(b"ACK"):
+            return True
+        if attempt + 1 < attempts:
+            time.sleep(retry_delay_ms / 1000.0)
+    return False

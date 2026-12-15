@@ -1,0 +1,256 @@
+"""Batch conversion queue table widget with per-row target selection and status."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
+)
+
+from altconvert.i18n import t
+from altconvert.registry import CONVERSION_RULES
+
+
+def _status_color(status: str) -> QColor:
+    low = (status or "").lower()
+    if "tamam" in low or "başarılı" in low:
+        return QColor("#22C55E")
+    if "hata" in low or "başarısız" in low:
+        return QColor("#EF4444")
+    if "işlen" in low or "dönüştür" in low:
+        return QColor("#38BDF8")
+    if "durak" in low or "iptal" in low:
+        return QColor("#F59E0B")
+    return QColor("#94A3B8")
+
+
+def _human_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+class ConversionQueueTable(QTableWidget):
+    """QTableWidget managing queued files, per-row target formats, live status, and actions."""
+
+    file_selected = Signal(object)  # Path | None
+    queue_changed = Signal()
+    reveal_requested = Signal(object)  # Path
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(0, 6, parent)
+        self.apply_language()
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        resize_to_contents = QHeaderView.ResizeMode.ResizeToContents
+        for col in (1, 2, 3, 4):
+            self.horizontalHeader().setSectionResizeMode(col, resize_to_contents)
+        self.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(5, 76)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.verticalHeader().setVisible(False)
+        self._items_data: list[dict[str, object]] = []
+        self.itemSelectionChanged.connect(self._on_selection_changed)
+
+    def apply_language(self) -> None:
+        """Update queue table headers to match active UI language."""
+        self.setHorizontalHeaderLabels(
+            [
+                t("queue.col_file"),
+                t("queue.col_size"),
+                t("queue.col_type"),
+                t("queue.col_target"),
+                t("queue.col_status"),
+                t("queue.col_action"),
+            ]
+        )
+
+    def add_files(self, files: list[Path], default_target: str = "pdf") -> None:
+        existing = {d["file"] for d in self._items_data}
+        added = False
+        for f in files:
+            if f in existing:
+                continue
+            existing.add(f)
+            row = self.rowCount()
+            self.insertRow(row)
+
+            name_item = QTableWidgetItem(f.name)
+            name_item.setToolTip(str(f))
+            size_str = _human_size(f.stat().st_size) if f.is_file() else "0 B"
+            size_item = QTableWidgetItem(size_str)
+            size_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            ext = f.suffix.lower().lstrip(".")
+            src_item = QTableWidgetItem(ext.upper() or "?")
+            src_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            combo = QComboBox(self)
+            valid_targets = list(CONVERSION_RULES.get(ext, {}).keys())
+            choices = (
+                [t.upper() for t in valid_targets]
+                if valid_targets
+                else ["PDF", "WEBP", "PNG", "JPG", "TXT", "DOCX", "XLSX", "MP3"]
+            )
+            combo.addItems(choices)
+            want = default_target.upper().lstrip(".")
+            if ext == "pdf" and want == "PDF":
+                for smart in ("DOCX", "PNG", "TXT", "JPG"):
+                    if smart in choices:
+                        want = smart
+                        break
+            if want in choices:
+                combo.setCurrentText(want)
+
+            queued_lbl = t("queue.status_queued")
+            status_item = QTableWidgetItem(queued_lbl)
+            status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            status_item.setForeground(QBrush(_status_color(queued_lbl)))
+
+            self.setItem(row, 0, name_item)
+            self.setItem(row, 1, size_item)
+            self.setItem(row, 2, src_item)
+            self.setCellWidget(row, 3, combo)
+            self.setItem(row, 4, status_item)
+            self.setCellWidget(row, 5, self._build_action_cell(f))
+            self._items_data.append(
+                {
+                    "file": f,
+                    "status": "Bekliyor",
+                    "target": combo.currentText().lower(),
+                    "output": None,
+                }
+            )
+            added = True
+
+        if added:
+            self.queue_changed.emit()
+
+    def _build_action_cell(self, src_file: Path, output_path: Path | None = None) -> QWidget:
+        holder = QWidget(self)
+        lay = QHBoxLayout(holder)
+        lay.setContentsMargins(4, 2, 4, 2)
+        lay.setSpacing(4)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        if output_path is not None and output_path.exists():
+            open_btn = QPushButton(t("queue.open_folder"), holder)
+            open_btn.setToolTip(f"{t('history.reveal')}: {output_path.name}")
+            open_btn.setFixedSize(38, 22)
+            open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            open_btn.setStyleSheet("padding: 0; font-size: 10px;")
+            open_btn.clicked.connect(
+                lambda _=False, dst=output_path: self.reveal_requested.emit(dst)
+            )
+            lay.addWidget(open_btn)
+
+        rm_btn = QPushButton("×", holder)
+        rm_btn.setToolTip("Bu dosyayı listeden çıkar")
+        rm_btn.setFixedSize(22, 22)
+        rm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        rm_btn.setStyleSheet("padding: 0; font-size: 13px;")
+        rm_btn.clicked.connect(lambda _=False, target=src_file: self.remove_by_path(target))
+        lay.addWidget(rm_btn)
+        return holder
+
+    def remove_by_path(self, src_file: Path) -> None:
+        for r, entry in enumerate(self._items_data):
+            if entry["file"] == src_file:
+                self.removeRow(r)
+                self._items_data.pop(r)
+                self.queue_changed.emit()
+                break
+
+    def set_row_output(self, src_path: str, dst_path: Path) -> None:
+        for row, entry in enumerate(self._items_data):
+            if str(entry["file"]) == src_path:
+                entry["output"] = dst_path
+                src_file = entry["file"]
+                if isinstance(src_file, Path):
+                    self.setCellWidget(row, 5, self._build_action_cell(src_file, dst_path))
+                break
+
+    def set_files(self, files: list[Path], default_target: str = "pdf") -> None:
+        self.setRowCount(0)
+        self._items_data.clear()
+        self.add_files(files, default_target=default_target)
+        self.queue_changed.emit()
+
+    def update_item_status(self, row: int, status: str) -> None:
+        if 0 <= row < self.rowCount():
+            item = self.item(row, 4)
+            if item is not None:
+                item.setText(status)
+                item.setForeground(QBrush(_status_color(status)))
+                f = item.font()
+                f.setBold(status != "Bekliyor")
+                item.setFont(f)
+            if row < len(self._items_data):
+                self._items_data[row]["status"] = status
+
+    def update_status_by_path(self, src_path: str, status: str) -> None:
+        for row, entry in enumerate(self._items_data):
+            if str(entry["file"]) == src_path:
+                self.update_item_status(row, status)
+                break
+
+    def remove_selected_rows(self) -> None:
+        selected = sorted({idx.row() for idx in self.selectedIndexes()}, reverse=True)
+        for r in selected:
+            self.removeRow(r)
+            if 0 <= r < len(self._items_data):
+                self._items_data.pop(r)
+        if selected:
+            self.queue_changed.emit()
+
+    def clear_completed(self) -> None:
+        changed = False
+        for r in range(self.rowCount() - 1, -1, -1):
+            item = self.item(r, 4)
+            if item is not None and item.text() in ("Tamamlandı", "Başarılı"):
+                self.removeRow(r)
+                if 0 <= r < len(self._items_data):
+                    self._items_data.pop(r)
+                changed = True
+        if changed:
+            self.queue_changed.emit()
+
+    def get_files(self) -> list[Path]:
+        return [d["file"] for d in self._items_data if isinstance(d["file"], Path)]
+
+    def get_target_overrides(self) -> dict[str, str]:
+        overrides: dict[str, str] = {}
+        for row, entry in enumerate(self._items_data):
+            f = entry["file"]
+            combo = self.cellWidget(row, 3)
+            if isinstance(f, Path) and isinstance(combo, QComboBox):
+                overrides[str(f)] = combo.currentText().lower().lstrip(".")
+        return overrides
+
+    def get_summary_stats(self) -> str:
+        succeeded = sum(
+            1 for d in self._items_data if d["status"] in ("Tamamlandı", "Başarılı")
+        )
+        failed = sum(1 for d in self._items_data if d["status"] in ("Hata", "Başarısız"))
+        return f"{succeeded} başarılı, {failed} başarısız"
+
+    def selected_file(self) -> Path | None:
+        rows = sorted({idx.row() for idx in self.selectedIndexes()})
+        if rows and 0 <= rows[0] < len(self._items_data):
+            f = self._items_data[rows[0]]["file"]
+            return f if isinstance(f, Path) else None
+        return None
+
+    def _on_selection_changed(self) -> None:
+        self.file_selected.emit(self.selected_file())
