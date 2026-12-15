@@ -34,6 +34,7 @@
   "preset.compress_image": "Comprimir Imagen",
   "preset.compress_video": "Comprimir Video",
   "preset.ocr_clipboard": "Extraer Texto (OCR)",
+  "preset.extract_text_clipboard": "Extraer Texto (OCR)",
   "preset.searchable_pdf": "PDF Buscable",
   "preset.extract_audio_mp3": "Extraer MP3",
   "convert.start_queue": "Iniciar Cola",

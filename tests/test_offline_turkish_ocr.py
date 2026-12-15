@@ -781,13 +781,14 @@ def test_pdf_ocr_midrun_cancel_and_async_rotated_searchable_pdf_ui(
             ):
                 loop = QEventLoop()
                 studio._save_as_searchable_pdf()
-                assert studio._pdf_worker is not None
+                pdf_worker = studio._pdf_worker
+                assert pdf_worker is not None
                 assert not studio._save_pdf_btn.isEnabled()
                 assert not studio._cancel_ocr_btn.isHidden()
-                studio._pdf_worker.finished.connect(loop.quit)
+                pdf_worker.finished.connect(loop.quit)
                 QTimer.singleShot(5000, loop.quit)
                 loop.exec()
-                studio._pdf_worker.wait(1000)
+                pdf_worker.wait(1000)
 
             assert studio._save_pdf_btn.isEnabled()
             assert studio._cancel_ocr_btn.isHidden()

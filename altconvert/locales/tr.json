@@ -34,6 +34,7 @@
   "preset.compress_image": "Görsel Küçült",
   "preset.compress_video": "Video Küçült",
   "preset.ocr_clipboard": "Metin Çek (OCR)",
+  "preset.extract_text_clipboard": "Metin Çek (OCR)",
   "preset.searchable_pdf": "Aranabilir PDF",
   "preset.extract_audio_mp3": "MP3 Ses Ayıkla",
   "convert.start_queue": "Kuyruğu Başlat",
