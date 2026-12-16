@@ -715,3 +715,25 @@ def test_batch_cleanup_restores_row_actions_after_last_worker(qapp, tmp_path: Pa
     AltConvertApp._cleanup_worker(app, app._url_workers, last)
     reset.assert_called_once()
     assert button.isEnabled()
+
+
+def test_ocr_probe_timeout_does_not_poison_availability_cache() -> None:
+    import subprocess
+
+    from altconvert.engines.ocr_engine import OcrEngine
+
+    eng = OcrEngine()
+    OcrEngine.reset_availability_cache()
+    try:
+        with (
+            patch(
+                "altconvert.engines.ocr_engine.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="powershell", timeout=15),
+            ),
+            patch.object(eng, "_check_tesseract", return_value=False),
+            patch.object(eng, "_check_ollama_ocr", return_value=False),
+        ):
+            assert eng.is_available() is False
+            assert OcrEngine._availability_cache is None
+    finally:
+        OcrEngine.reset_availability_cache()

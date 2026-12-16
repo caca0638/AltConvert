@@ -512,9 +512,11 @@ class OcrEngine(BaseEngine):
         self.ollama_vision_model = ollama_vision_model or DEFAULT_OLLAMA_VISION_MODEL
         self._active_region_crop = False
         self._last_normalize_pad: tuple[int, int] = (0, 0)
+        self._last_probe_timed_out = False
 
     def _check_winrt_ocr(self) -> bool:
         """Probe Windows Media OCR availability."""
+        self._last_probe_timed_out = False
         try:
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             check_cmd = (
@@ -533,10 +535,13 @@ class OcrEngine(BaseEngine):
                 ],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=15,
                 creationflags=creationflags,
             )
             return probe.returncode == 0 and int(probe.stdout.strip()) > 0
+        except subprocess.TimeoutExpired:
+            self._last_probe_timed_out = True
+            return False
         except Exception:
             return False
 
@@ -604,7 +609,8 @@ class OcrEngine(BaseEngine):
         ready = self._check_winrt_ocr() or self._check_tesseract()
         if not ready and self.provider == "auto":
             ready = self._check_ollama_ocr()
-        OcrEngine._availability_cache = ready
+        if ready or not self._last_probe_timed_out:
+            OcrEngine._availability_cache = ready
         return ready
 
     def supported_conversions(self) -> set[tuple[str, str]]:
