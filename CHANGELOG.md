@@ -2,6 +2,14 @@
 
 Notable changes to AltConvert are listed here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.3] - 2026-12-16
+
+### Fixed
+- Preserve existing PDF and image outputs when browser or PDF rendering fails. Report incomplete Markdown PDFs as conversion failures.
+- Retry failed Watch Folder jobs on demand. Reject empty PDF OCR output and keep the source.
+- Synchronize OCR configuration across conversion paths and improve PDF tool argument validation.
+- Reset queue controls after concurrent conversions, disable row removal during a batch, and fix localized status recognition.
+
 ## [1.6.2] - 2026-12-16
 
 ### Security

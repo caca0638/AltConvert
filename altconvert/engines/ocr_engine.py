@@ -8,11 +8,11 @@ text overlay (render_mode=3) using Arial for full Turkish character support.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +45,23 @@ from altconvert.engines.ocr_providers import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+_log = logging.getLogger("altconvert.ocr")
+
+_TESS_LANG_MAP: dict[str, str] = {
+    "tr": "tur+eng",
+    "en": "eng",
+    "es": "spa+eng",
+    "de": "deu+eng",
+    "fr": "fra+eng",
+    "it": "ita+eng",
+    "pt": "por+eng",
+    "ru": "rus+eng",
+    "ar": "ara+eng",
+    "zh": "chi_sim+eng",
+    "ja": "jpn+eng",
+    "ko": "kor+eng",
+}
 
 
 @dataclass(frozen=True)
@@ -378,12 +395,11 @@ def run_windows_ocr_batch(
 
 
 def _resolve_tesseract_lang(language: str) -> str:
-    low = (language or "auto").lower()
-    if low.startswith("tr"):
+    low = (language or "auto").strip().lower()
+    if not low or low == "auto":
         return "tur+eng"
-    if low.startswith("en"):
-        return "eng"
-    return "tur+eng"
+    prefix = low.replace("_", "-").split("-", 1)[0]
+    return _TESS_LANG_MAP.get(prefix, "tur+eng")
 
 
 def run_tesseract_ocr_single(
@@ -495,6 +511,7 @@ class OcrEngine(BaseEngine):
         self.ollama_base_url = ollama_base_url or DEFAULT_OLLAMA_URL
         self.ollama_vision_model = ollama_vision_model or DEFAULT_OLLAMA_VISION_MODEL
         self._active_region_crop = False
+        self._last_normalize_pad: tuple[int, int] = (0, 0)
 
     def _check_winrt_ocr(self) -> bool:
         """Probe Windows Media OCR availability."""
@@ -683,8 +700,8 @@ class OcrEngine(BaseEngine):
         region_crop: bool = False,
     ) -> str:
         """Run OCR directly on an in-memory PIL image (clipboard / screen snip / canvas crop)."""
-        with tempfile.TemporaryDirectory(prefix="altconvert_mem_ocr_") as tmp_dir:
-            tmp_img = Path(tmp_dir) / "capture.png"
+        with safe_temp_dir(prefix="altconvert_mem_ocr_") as tmp_dir:
+            tmp_img = tmp_dir / "capture.png"
             pil_image.save(tmp_img, format="PNG")
             return self.extract_text(
                 tmp_img,
@@ -776,8 +793,7 @@ class OcrEngine(BaseEngine):
 
             if len(blocks) > 1:
                 block_texts: list[str] = []
-                with tempfile.TemporaryDirectory(prefix="altconvert_vlm_blk_") as blk_dir:
-                    blk_root = Path(blk_dir)
+                with safe_temp_dir(prefix="altconvert_vlm_blk_") as blk_root:
                     for idx, blk_img in enumerate(blocks):
                         if cancel_event is not None and cancel_event.is_set():
                             raise ConversionError("OCR işlemi iptal edildi.")
@@ -863,8 +879,12 @@ class OcrEngine(BaseEngine):
             ]
         except ConversionError:
             raise
-        except Exception:
+        except Exception as exc:
+            if provider == "winrt":
+                _log.warning("Windows Media OCR failed in explicit winrt mode: %s", exc)
+                raise
             if self._check_tesseract():
+                _log.warning("Windows Media OCR failed (%s); falling back to Tesseract", exc)
                 return [
                     run_tesseract_ocr_single(
                         p, language=self.language, cancel_event=cancel_event
@@ -919,11 +939,12 @@ class OcrEngine(BaseEngine):
             )
             if vlm_res and vlm_res[0].text.strip():
                 return vlm_res[0]
-        except ConversionError:
+        except ConversionError as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise
-        except Exception:
-            pass
+            _log.warning("Ollama VLM escalation skipped (%s): %s", tag, exc)
+        except Exception as exc:
+            _log.warning("Ollama VLM escalation failed (%s): %s", tag, exc)
         return current_res
 
     def _render_and_preprocess_pdf_pages(
@@ -968,8 +989,7 @@ class OcrEngine(BaseEngine):
     def _convert_image_to_txt(
         self, src: Path, dst: Path, cancel_event: threading.Event | None
     ) -> None:
-        with tempfile.TemporaryDirectory(prefix="altconvert_ocr_") as tmp_dir:
-            tmp_path = Path(tmp_dir)
+        with safe_temp_dir(prefix="altconvert_ocr_") as tmp_path:
             norm_path, orig_w, orig_h, _ = self._normalize_image(src, tmp_path)
             if cancel_event is not None and cancel_event.is_set():
                 dst.unlink(missing_ok=True)
@@ -1035,9 +1055,11 @@ class OcrEngine(BaseEngine):
             embed_path = tmp_path / "original_embed.png"
             orig_rgb.save(embed_path, format="PNG")
 
+            self._last_normalize_pad = (0, 0)
             norm_path, orig_w, orig_h, scale_factor = self._normalize_image(
                 src, tmp_path, allow_deskew=False
             )
+            pad_x, pad_y = self._last_normalize_pad
             if cancel_event is not None and cancel_event.is_set():
                 dst.unlink(missing_ok=True)
                 raise ConversionError("OCR işlemi iptal edildi.")
@@ -1082,8 +1104,8 @@ class OcrEngine(BaseEngine):
                     for word in ocr_res.all_words:
                         if cancel_event is not None and cancel_event.is_set():
                             raise ConversionError("OCR işlemi iptal edildi.")
-                        wx = (word.x / scale_factor) * pdf_scale
-                        wy = (word.y / scale_factor) * pdf_scale
+                        wx = max(0.0, (word.x / scale_factor) - pad_x) * pdf_scale
+                        wy = max(0.0, (word.y / scale_factor) - pad_y) * pdf_scale
                         wh = (word.height / scale_factor) * pdf_scale
                         fontsize = max(wh * 0.82, 6.0)
                         point = pymupdf.Point(wx, wy + wh * 0.82)
@@ -1126,8 +1148,7 @@ class OcrEngine(BaseEngine):
                 raise ConversionError(f"Şifreli PDF dosyasında OCR yapılamıyor: {src.name}")
             total_pages = len(doc)
             if total_pages == 0:
-                dst.write_text("", encoding="utf-8")
-                return
+                raise ConversionError("PDF içinde sayfa bulunamadı.")
 
             pages_text: list[str] = []
             ollama_probe_cache: list[str | None] = []
@@ -1164,6 +1185,8 @@ class OcrEngine(BaseEngine):
             if cancel_event is not None and cancel_event.is_set():
                 raise ConversionError("OCR işlemi iptal edildi.")
 
+            if not any(page.strip() for page in pages_text):
+                raise ConversionError("OCR, PDF içinde okunabilir metin bulamadı.")
             dst.write_text("\n\n".join(pages_text), encoding="utf-8")
         finally:
             doc.close()
@@ -1308,6 +1331,7 @@ class OcrEngine(BaseEngine):
             region_crop=self._active_region_crop,
             allow_deskew=allow_deskew,
         )
+        self._last_normalize_pad = (out.pad_x, out.pad_y)
         return out.output_path, out.orig_width, out.orig_height, out.scale_factor
 
     def _resolve_unicode_font(self) -> str | None:

@@ -334,6 +334,7 @@ class MainWindow(QMainWindow):
         del_sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), self._queue_table)
         del_sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         del_sc.activated.connect(self._remove_selected_file)
+        self._del_shortcut = del_sc
         self._shortcuts.append(del_sc)
 
     def _on_open_shortcut(self) -> None:
@@ -844,6 +845,8 @@ class MainWindow(QMainWindow):
             self._preview_panel.show_source(new_files[0])
 
     def _remove_selected_file(self) -> None:
+        if self._batch_running:
+            return
         self._queue_table.remove_selected_rows()
 
     def _clear_completed_files(self) -> None:
@@ -870,6 +873,7 @@ class MainWindow(QMainWindow):
     def _update_queue_action_buttons(self) -> None:
         has_files = bool(self._files)
         idle = not self._batch_running
+        self._queue_table.set_row_removal_enabled(idle)
         if hasattr(self, "_start_queue_btn"):
             self._start_queue_btn.setEnabled(has_files and idle)
         if hasattr(self, "_remove_sel_btn"):
@@ -878,6 +882,8 @@ class MainWindow(QMainWindow):
             self._clear_list_btn.setEnabled(has_files and idle)
         if hasattr(self, "_clear_done_btn"):
             self._clear_done_btn.setEnabled(has_files and idle)
+        if hasattr(self, "_del_shortcut"):
+            self._del_shortcut.setEnabled(has_files and idle)
 
     def _on_queue_changed(self) -> None:
         self._files = self._queue_table.get_files()
@@ -1023,6 +1029,14 @@ class MainWindow(QMainWindow):
                 duration_ms=duration_ms,
             )
 
+    def reset_batch_controls(self) -> None:
+        self._batch_running = False
+        self._is_paused = False
+        self._cancel_btn.setVisible(False)
+        self._pause_btn.setVisible(False)
+        self._pause_btn.setText(t("convert.pause"))
+        self._update_queue_action_buttons()
+
     def set_batch_completed(
         self,
         ok_count: int,
@@ -1034,12 +1048,7 @@ class MainWindow(QMainWindow):
         source_sizes: dict[str, int] | None = None,
     ) -> None:
         if not keep_controls_active:
-            self._batch_running = False
-            self._is_paused = False
-            self._cancel_btn.setVisible(False)
-            self._pause_btn.setVisible(False)
-            self._pause_btn.setText(t("convert.pause"))
-            self._update_queue_action_buttons()
+            self.reset_batch_controls()
         self._progress_bar.setValue(100 if ok_count > 0 and err_count == 0 else 0)
         self._last_output_path = first_output
         self._open_out_btn.setVisible(first_output is not None)
@@ -1672,8 +1681,14 @@ class MainWindow(QMainWindow):
         self._update_status_lbl.setText(t("settings.update_checking"))
         worker = _UpdateCheckWorker(self)
         worker.result_ready.connect(self._on_update_check_done)
+        worker.finished.connect(lambda w=worker: self._cleanup_update_worker(w))
         self._update_worker = worker
         worker.start()
+
+    def _cleanup_update_worker(self, worker: _UpdateCheckWorker) -> None:
+        if self._update_worker is worker:
+            self._update_worker = None
+        worker.deleteLater()
 
     def _on_update_check_done(self, info: dict) -> None:
         self._check_update_btn.setEnabled(True)
@@ -1735,6 +1750,14 @@ class MainWindow(QMainWindow):
             loaded = AppConfig.import_from(Path(src))
             for k, v in loaded.__dict__.items():
                 setattr(self._config, k, v)
+            self._config.first_run_completed = True
+            set_language(self._config.ui_language)
+            if self._config.context_menu_enabled:
+                ok, _msg = install_context_menu()
+                self._config.context_menu_enabled = ok
+            elif is_context_menu_installed():
+                ok, _msg = uninstall_context_menu()
+                self._config.context_menu_enabled = not ok
             self._config.save()
             self._sync_settings_widgets_from_config()
             self.apply_theme(self._config.theme)
@@ -1817,6 +1840,8 @@ class MainWindow(QMainWindow):
             self._config.ui_language = lang
             self._config.save()
             self.apply_language()
+            if is_context_menu_installed():
+                install_context_menu()
             self.settings_changed.emit()
 
     def _sync_output_mode_inputs(self) -> None:
@@ -1877,6 +1902,7 @@ class MainWindow(QMainWindow):
         )
         self._config.start_with_windows = self._startup_check.isChecked()
         want_ctx = self._context_menu_check.isChecked()
+        set_language(self._config.ui_language)
 
         if want_ctx:
             ok, msg = install_context_menu()
@@ -2082,5 +2108,7 @@ class MainWindow(QMainWindow):
 def _reveal_in_explorer(target: Path) -> None:
     if target.is_file():
         subprocess.Popen(["explorer", "/select,", str(target)])
+    elif target.is_dir():
+        subprocess.Popen(["explorer", str(target)])
     elif target.parent.is_dir():
         subprocess.Popen(["explorer", str(target.parent)])

@@ -441,6 +441,7 @@ class OcrStudioWidget(QWidget):
         self._preprocess_combo.addItem(t("ocr.pre_screen"), "screenshot")
         self._preprocess_combo.addItem(t("ocr.pre_doc"), "document")
         self._preprocess_combo.addItem(t("ocr.pre_hw"), "handwriting_classic")
+        self._preprocess_combo.addItem(t("ocr.pre_hw_vlm"), "handwriting_vlm")
         self._preprocess_combo.addItem(t("ocr.pre_none"), "none")
         m_idx = self._preprocess_combo.findData(self._config.ocr_preprocess_mode)
         if m_idx >= 0:
@@ -641,7 +642,14 @@ class OcrStudioWidget(QWidget):
                 self._provider_combo.setItemText(i, t(key))
         self._pre_lbl.setText(t("ocr.pre_lbl"))
         for i, key in enumerate(
-            ("ocr.pre_auto", "ocr.pre_screen", "ocr.pre_doc", "ocr.pre_hw", "ocr.pre_none")
+            (
+                "ocr.pre_auto",
+                "ocr.pre_screen",
+                "ocr.pre_doc",
+                "ocr.pre_hw",
+                "ocr.pre_hw_vlm",
+                "ocr.pre_none",
+            )
         ):
             if i < self._preprocess_combo.count():
                 self._preprocess_combo.setItemText(i, t(key))
@@ -718,6 +726,9 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_languages_ready(self, langs_obj: object) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._lang_worker:
+            return
         if self._shutting_down or not isinstance(langs_obj, list):
             return
         current = self._config.ocr_language
@@ -772,6 +783,9 @@ class OcrStudioWidget(QWidget):
             self._pull_model_btn.setVisible(True)
 
     def _on_ollama_status_ready(self, running: bool, models: object) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._status_worker:
+            return
         if self._shutting_down:
             return
         model_list = list(models) if isinstance(models, list) else []
@@ -796,6 +810,9 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_pull_finished(self, ok: bool, message: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._pull_worker:
+            return
         self._pull_model_btn.setEnabled(True)
         self._sync_cancel_button(exclude=self._pull_worker)
         self._status_lbl.setText(message)
@@ -864,7 +881,7 @@ class OcrStudioWidget(QWidget):
         try:
             total = len(doc)
             if total <= 0:
-                raise ValueError("PDF içinde sayfa bulunamadı.")
+                raise ValueError(t("ocr.err_pdf_empty"))
             clamped_idx = max(0, min(total - 1, page_index))
             page = doc[clamped_idx]
             pix = page.get_pixmap(matrix=pymupdf.Matrix(3.0, 3.0), alpha=False)
@@ -1146,12 +1163,18 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_region_started(self, rect_obj: object, current: int, total: int) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if isinstance(rect_obj, QRect):
             self._preview_box.set_processing_region(rect_obj)
         if total > 1:
             self._status_lbl.setText(t("ocr.msg_region_step", cur=current, total=total))
 
     def _on_region_done(self, rect_obj: object, text: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         cleaned = text.strip()
         if not cleaned:
             self._preview_box.set_processing_region(None)
@@ -1173,6 +1196,9 @@ class OcrStudioWidget(QWidget):
             self._text_edit.setTextCursor(cursor)
 
     def _on_regions_batch_done(self) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         self._preview_box.set_processing_region(None)
         self._extract_btn.setEnabled(True)
         count = len(self._preview_box.queued_regions())
@@ -1229,6 +1255,9 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_worker_text(self, text: str, _src: object) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         self._extract_btn.setEnabled(True)
         count = len(self._preview_box.queued_regions())
         self._extract_regions_btn.setEnabled(count > 0)
@@ -1240,6 +1269,9 @@ class OcrStudioWidget(QWidget):
             self._status_lbl.setText(t("ocr.msg_full_empty"))
 
     def _on_worker_error(self, err: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         self._preview_box.set_processing_region(None)
         self._extract_btn.setEnabled(True)
         count = len(self._preview_box.queued_regions())
@@ -1270,6 +1302,9 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_cleanup_ready(self, refined: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._cleanup_worker:
+            return
         self._ai_cleanup_btn.setEnabled(True)
         self._sync_cancel_button(exclude=self._cleanup_worker)
         if refined.strip():
@@ -1298,6 +1333,9 @@ class OcrStudioWidget(QWidget):
             self._status_lbl.setText(t("ocr.msg_ai_empty"))
 
     def _on_cleanup_error(self, err: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._cleanup_worker:
+            return
         self._ai_cleanup_btn.setEnabled(True)
         self._sync_cancel_button(exclude=self._cleanup_worker)
         self._status_lbl.setText(t("ocr.msg_ai_err", err=err))
@@ -1472,9 +1510,15 @@ class OcrStudioWidget(QWidget):
         worker.start()
 
     def _on_pdf_progress(self, pct: int) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._pdf_worker:
+            return
         self._status_lbl.setText(t("ocr.msg_spdf_pct", pct=pct))
 
     def _on_pdf_finished(self, ok: bool, msg: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._pdf_worker:
+            return
         self._save_pdf_btn.setEnabled(self._has_source())
         self._sync_cancel_button(exclude=self._pdf_worker)
         if ok:

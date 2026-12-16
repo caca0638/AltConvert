@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import tempfile
 import threading
 from configparser import ConfigParser
 from pathlib import Path
@@ -245,57 +246,62 @@ class WebPdfEngine(BaseEngine):
             )
 
         dst.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".altconvert_webpdf_", dir=dst.parent) as tmp:
+            tmp_pdf = Path(tmp) / "output.pdf"
+            with safe_temp_dir(prefix="altconvert_webpdf_") as profile_dir:
+                cmd = [
+                    browser,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-extensions",
+                    "--run-all-compositor-stages-before-draw",
+                    "--virtual-time-budget=8000",
+                    f"--user-data-dir={profile_dir}",
+                    f"--print-to-pdf={tmp_pdf.resolve()}",
+                ]
+                if no_header_footer:
+                    cmd.append("--no-pdf-header-footer")
+                cmd.append(uri)
 
-        with safe_temp_dir(prefix="altconvert_webpdf_") as profile_dir:
-            cmd = [
-                browser,
-                "--headless",
-                "--disable-gpu",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-extensions",
-                "--run-all-compositor-stages-before-draw",
-                "--virtual-time-budget=8000",
-                f"--user-data-dir={profile_dir}",
-                f"--print-to-pdf={dst.resolve()}",
-            ]
-            if no_header_footer:
-                cmd.append("--no-pdf-header-footer")
-            cmd.append(uri)
+                try:
+                    res = run_cancellable_process(
+                        cmd,
+                        timeout=max(5.0, timeout),
+                        cancel_event=cancel_event,
+                    )
+                except OSError as exc:
+                    raise ConversionError(f"Tarayıcı başlatılamadı: {exc}") from exc
+
+                if res.cancelled:
+                    raise ConversionError("Web PDF işlemi iptal edildi.")
+                if res.timed_out:
+                    raise ConversionError(
+                        f"Web sayfası zaman aşımına uğradı ({int(timeout)} sn): {uri}"
+                    )
+                if res.returncode != 0:
+                    err_txt = res.stderr.strip()
+                    raise ConversionError(
+                        f"Sayfa PDF'e çevrilemedi (kod {res.returncode}): {err_txt or uri}"
+                    )
+
+            if not tmp_pdf.is_file() or tmp_pdf.stat().st_size < 100:
+                raise ConversionError(f"Sayfa için geçerli bir PDF oluşturulamadı: {uri}")
+
+            import pymupdf
 
             try:
-                res = run_cancellable_process(
-                    cmd,
-                    timeout=max(5.0, timeout),
-                    cancel_event=cancel_event,
-                )
-            except OSError as exc:
-                raise ConversionError(f"Tarayıcı başlatılamadı: {exc}") from exc
+                with pymupdf.open(stream=tmp_pdf.read_bytes(), filetype="pdf") as pdf:
+                    if not pdf.is_pdf or pdf.is_repaired or pdf.page_count == 0:
+                        raise ConversionError(f"Çıktı geçerli PDF biçiminde değil: {uri}")
+            except (OSError, pymupdf.FileDataError) as exc:
+                raise ConversionError(f"Oluşturulan PDF okunamadı: {exc}") from exc
 
-            if res.cancelled:
-                dst.unlink(missing_ok=True)
+            if cancel_event is not None and cancel_event.is_set():
                 raise ConversionError("Web PDF işlemi iptal edildi.")
-            if res.timed_out:
-                dst.unlink(missing_ok=True)
-                raise ConversionError(
-                    f"Web sayfası zaman aşımına uğradı ({int(timeout)} sn): {uri}"
-                )
-            if res.returncode != 0 and not (dst.is_file() and dst.stat().st_size > 0):
-                dst.unlink(missing_ok=True)
-                err_txt = res.stderr.strip()
-                raise ConversionError(
-                    f"Sayfa PDF'e çevrilemedi (kod {res.returncode}): {err_txt or uri}"
-                )
 
-        if not dst.is_file() or dst.stat().st_size < 100:
-            dst.unlink(missing_ok=True)
-            raise ConversionError(f"Sayfa için geçerli bir PDF oluşturulamadı: {uri}")
-
-        try:
-            with dst.open("rb") as fh:
-                header = fh.read(8)
-        except OSError as exc:
-            raise ConversionError(f"Oluşturulan PDF okunamadı: {exc}") from exc
-        if not header.startswith(b"%PDF"):
-            dst.unlink(missing_ok=True)
-            raise ConversionError(f"Çıktı geçerli PDF biçiminde değil: {uri}")
+            try:
+                tmp_pdf.replace(dst)
+            except OSError as exc:
+                raise ConversionError(f"PDF çıktısı kaydedilemedi: {exc}") from exc

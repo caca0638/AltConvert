@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Signal
+from PySide6.QtCore import QCoreApplication, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 
@@ -29,50 +29,109 @@ class SingleInstanceServer(QLocalServer):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._pending_buffers: dict[QLocalSocket, tuple[bytearray, float]] = {}
+        self._reap_timer = QTimer(self)
+        self._reap_timer.setInterval(200)
+        self._reap_timer.timeout.connect(self._reap_expired_sockets)
         self.newConnection.connect(self._on_new_connection)
 
     def start(self, server_name: str = DEFAULT_SERVER_NAME) -> bool:
         QLocalServer.removeServer(server_name)
         return self.listen(server_name)
 
+    def close(self) -> None:
+        self._reap_timer.stop()
+        for sock in list(self._pending_buffers):
+            self._finalize_socket(sock, emit_events=False)
+        super().close()
+
     def handle_pending(self) -> None:
         if not self.hasPendingConnections():
             self.waitForNewConnection(50)
         self._on_new_connection()
+        for sock in list(self._pending_buffers):
+            if sock.bytesAvailable() == 0:
+                sock.waitForReadyRead(40)
+            self._drain_socket(sock)
+            if sock in self._pending_buffers:
+                self._finalize_socket(sock)
 
     def _on_new_connection(self) -> None:
         while self.hasPendingConnections():
             socket = self.nextPendingConnection()
             if socket is None:
                 continue
-            buf = bytearray()
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline:
-                if socket.bytesAvailable() > 0:
-                    buf.extend(bytes(socket.readAll().data()))
-                    if b"\n" in buf:
-                        break
-                elif not socket.waitForReadyRead(40):
-                    if buf:
-                        break
-            raw_msg = bytes(buf).strip()
-            ok = False
-            if raw_msg:
-                try:
-                    payload = json.loads(raw_msg.decode("utf-8"))
-                    if isinstance(payload, dict):
-                        action = str(payload.get("action", "open"))
-                        files = [Path(p) for p in payload.get("files", []) if p]
-                        if files or action != "activate":
-                            self.files_received.emit(files)
-                        self.action_received.emit(action, files)
-                        ok = True
-                except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
-                    ok = False
+            self._pending_buffers[socket] = (bytearray(), time.monotonic() + 1.5)
+            socket.readyRead.connect(self._on_socket_ready_read)
+            socket.disconnected.connect(self._on_socket_disconnected)
+            self._drain_socket(socket)
+            if self._pending_buffers and not self._reap_timer.isActive():
+                self._reap_timer.start()
+
+    def _on_socket_ready_read(self) -> None:
+        socket = self.sender()
+        if isinstance(socket, QLocalSocket):
+            self._drain_socket(socket)
+
+    def _on_socket_disconnected(self) -> None:
+        socket = self.sender()
+        if isinstance(socket, QLocalSocket):
+            self._finalize_socket(socket)
+
+    def _reap_expired_sockets(self) -> None:
+        now = time.monotonic()
+        for sock, (_buf, deadline) in list(self._pending_buffers.items()):
+            if now >= deadline:
+                self._finalize_socket(sock)
+        if not self._pending_buffers:
+            self._reap_timer.stop()
+
+    def _drain_socket(self, socket: QLocalSocket) -> None:
+        entry = self._pending_buffers.get(socket)
+        if entry is None:
+            return
+        buf, _deadline = entry
+        if socket.bytesAvailable() > 0:
+            buf.extend(bytes(socket.readAll().data()))
+        if b"\n" in buf or len(buf) >= 262_144:
+            self._finalize_socket(socket)
+
+    def _finalize_socket(self, socket: QLocalSocket, *, emit_events: bool = True) -> None:
+        entry = self._pending_buffers.pop(socket, None)
+        if not self._pending_buffers and self._reap_timer.isActive():
+            self._reap_timer.stop()
+        if entry is None:
+            return
+        buf, _deadline = entry
+        try:
+            socket.readyRead.disconnect(self._on_socket_ready_read)
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            socket.disconnected.disconnect(self._on_socket_disconnected)
+        except (RuntimeError, TypeError):
+            pass
+        if socket.bytesAvailable() > 0:
+            buf.extend(bytes(socket.readAll().data()))
+        raw_msg = bytes(buf).strip()
+        ok = False
+        if emit_events and raw_msg:
+            try:
+                payload = json.loads(raw_msg.decode("utf-8"))
+                if isinstance(payload, dict):
+                    action = str(payload.get("action", "open"))
+                    files = [Path(p) for p in payload.get("files", []) if p]
+                    if files or action != "activate":
+                        self.files_received.emit(files)
+                    self.action_received.emit(action, files)
+                    ok = True
+            except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+                ok = False
+        if socket.state() == QLocalSocket.LocalSocketState.ConnectedState:
             socket.write(b"ACK" if ok else b"ERR")
             socket.flush()
-            socket.waitForBytesWritten(100)
-            socket.close()
+            socket.waitForBytesWritten(50)
+        socket.close()
 
 
 def send_files_to_running_instance(

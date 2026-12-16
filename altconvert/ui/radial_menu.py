@@ -395,7 +395,7 @@ class RadialMenu(QWidget):
             sub_color = QColor(100, 116, 139) if is_light else QColor(148, 163, 184)
         elif not hovered_slice.enabled:
             raw_title = hovered_slice.display_label
-            hub_sub = t("engines.install")
+            hub_sub = hovered_slice.tooltip or t("engines.install")
             title_color = QColor(217, 119, 6) if is_light else QColor(251, 191, 36)
             sub_color = QColor(180, 83, 9) if is_light else QColor(253, 224, 71)
         else:
@@ -409,7 +409,11 @@ class RadialMenu(QWidget):
                 if src_ext
                 else f"→ {hovered_slice.display_label}"
             )
-            hub_sub = hovered_slice.engine_name or t("convert.status_ready")
+            hub_sub = (
+                hovered_slice.engine_name
+                or hovered_slice.tooltip
+                or t("convert.status_ready")
+            )
             hov_accent = QColor(get_format_accent(hovered_slice.ext, hovered_slice.action))
             title_color = hov_accent.darker(115) if is_light else hov_accent.lighter(120)
             sub_color = QColor(51, 65, 85) if is_light else QColor(203, 213, 225)

@@ -26,9 +26,28 @@ VALID_PREPROCESS_MODES: set[str] = {
     "document",
     "handwriting_classic",
     "handwriting_vlm",
+    "none",
 }
 
 APP_NAME = "AltConvert"
+
+
+def parse_bool(val: object, default: bool = False) -> bool:
+    """Safely parse JSON/config booleans without turning string 'false'/'0' into True."""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return val != 0
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in {"true", "1", "yes", "on", "evet"}:
+            return True
+        if low in {"false", "0", "no", "off", "hayir", "hayır", ""}:
+            return False
+        return default
+    return default
 VALID_THEMES = {"dark", "light"}
 VALID_OUTPUT_MODES = {"same", "subfolder", "custom"}
 VALID_RADIAL_PACKS = {"default", "photo", "office", "media"}
@@ -195,7 +214,7 @@ class AppConfig:
         if ui_lang not in VALID_UI_LANGUAGES:
             ui_lang = "auto"
 
-        raw_output_to_sub = bool(data.get("output_to_subfolder", False))
+        raw_output_to_sub = parse_bool(data.get("output_to_subfolder"), False)
         raw_mode = str(data.get("output_mode", "")).lower()
         if raw_mode in VALID_OUTPUT_MODES:
             output_mode = raw_mode
@@ -265,8 +284,8 @@ class AppConfig:
         return cls(
             alt_hold_ms=hold_ms,
             preferred_doc_engine=pref,
-            start_with_windows=bool(data.get("start_with_windows", False)),
-            include_right_alt=bool(data.get("include_right_alt", False)),
+            start_with_windows=parse_bool(data.get("start_with_windows"), False),
+            include_right_alt=parse_bool(data.get("include_right_alt"), False),
             pinned_targets=pinned,
             image_quality=quality,
             audio_bitrate=raw_bitrate,
@@ -278,18 +297,18 @@ class AppConfig:
             ),
             output_mode=output_mode,
             custom_output_dir=str(data.get("custom_output_dir", "") or "").strip(),
-            trash_original_after_convert=bool(
-                data.get("trash_original_after_convert", False)
+            trash_original_after_convert=parse_bool(
+                data.get("trash_original_after_convert"), False
             ),
             theme=theme,
             ui_language=ui_lang,
-            first_run_completed=bool(data.get("first_run_completed", False)),
-            minimize_to_tray_on_close=bool(data.get("minimize_to_tray_on_close", True)),
-            context_menu_enabled=bool(data.get("context_menu_enabled", False)),
+            first_run_completed=parse_bool(data.get("first_run_completed"), False),
+            minimize_to_tray_on_close=parse_bool(data.get("minimize_to_tray_on_close"), True),
+            context_menu_enabled=parse_bool(data.get("context_menu_enabled"), False),
             radial_slices_count=slices_count,
             radial_preset_pack=pack,
             ocr_language=ocr_lang,
-            ocr_enhance_contrast=bool(data.get("ocr_enhance_contrast", False)),
+            ocr_enhance_contrast=parse_bool(data.get("ocr_enhance_contrast"), False),
             ocr_provider=raw_ocr_provider,
             ocr_preprocess_mode=raw_ocr_pre,
             ollama_base_url=raw_ollama_url,

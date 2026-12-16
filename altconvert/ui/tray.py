@@ -76,29 +76,29 @@ class AltConvertTray(QSystemTrayIcon):
         self._config = config
         self._registry = registry
 
-        menu = QMenu()
-        self._show_act = QAction(t("tray.open"), menu)
+        self._menu = QMenu()
+        self._show_act = QAction(t("tray.open"), self._menu)
         self._show_act.triggered.connect(self.main_window_requested.emit)
-        menu.addAction(self._show_act)
+        self._menu.addAction(self._show_act)
 
-        self._ocr_act = QAction(self._screen_ocr_action_label(), menu)
+        self._ocr_act = QAction(self._screen_ocr_action_label(), self._menu)
         self._ocr_act.triggered.connect(self.screen_ocr_requested.emit)
-        menu.addAction(self._ocr_act)
+        self._menu.addAction(self._ocr_act)
 
-        self._settings_act = QAction(t("tray.settings"), menu)
+        self._settings_act = QAction(t("tray.settings"), self._menu)
         self._settings_act.triggered.connect(self.settings_requested.emit)
-        menu.addAction(self._settings_act)
+        self._menu.addAction(self._settings_act)
 
-        self._refresh_act = QAction(t("tray.refresh"), menu)
+        self._refresh_act = QAction(t("tray.refresh"), self._menu)
         self._refresh_act.triggered.connect(self.refresh_requested.emit)
-        menu.addAction(self._refresh_act)
+        self._menu.addAction(self._refresh_act)
 
-        menu.addSeparator()
-        self._quit_act = QAction(t("tray.quit"), menu)
+        self._menu.addSeparator()
+        self._quit_act = QAction(t("tray.quit"), self._menu)
         self._quit_act.triggered.connect(self.quit_requested.emit)
-        menu.addAction(self._quit_act)
+        self._menu.addAction(self._quit_act)
 
-        self.setContextMenu(menu)
+        self.setContextMenu(self._menu)
         self.apply_language()
         self.activated.connect(self._on_activated)
 

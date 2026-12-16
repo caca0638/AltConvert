@@ -24,6 +24,7 @@ VALID_PREPROCESS_MODES: Final[set[str]] = {
     "document",
     "handwriting_classic",
     "handwriting_vlm",
+    "none",
 }
 
 PREPROCESS_MODE_LABELS: Final[list[tuple[str, str]]] = [
@@ -32,6 +33,7 @@ PREPROCESS_MODE_LABELS: Final[list[tuple[str, str]]] = [
     ("document", "Belge / Sayfa Tarama"),
     ("screenshot", "Ekran Görüntüsü"),
     ("handwriting_classic", "El Yazısı (Yüksek Kontrast S/B)"),
+    ("none", "Kapalı (Ham Görsel)"),
 ]
 
 
@@ -45,6 +47,8 @@ class PreprocessOutput:
     scale_factor: float
     resolved_mode: str
     preview_image: Image.Image | None = None
+    pad_x: int = 0
+    pad_y: int = 0
 
 
 def load_rgb_with_exif(src: Path) -> Image.Image:
@@ -332,13 +336,19 @@ def split_two_column_page_pil(pil_img: Image.Image) -> list[Image.Image]:
     return blocks
 
 
+def _region_crop_pad(w: int, h: int) -> int:
+    if w <= 0 or h <= 0:
+        return 0
+    return max(24, min(64, int(min(w, h) * 0.14)))
+
+
 def prepare_region_crop_pil(pil_img: Image.Image) -> Image.Image:
     """Add border-replicated padding around cropped regions so edge letters stay intact."""
     rgb = normalize_pil_rgb(pil_img)
     w, h = rgb.size
-    if w <= 0 or h <= 0:
+    pad = _region_crop_pad(w, h)
+    if pad <= 0:
         return rgb
-    pad = max(24, min(64, int(min(w, h) * 0.14)))
     bgr = cv2.cvtColor(np.array(rgb), cv2.COLOR_RGB2BGR)
     padded = cv2.copyMakeBorder(bgr, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
     return Image.fromarray(cv2.cvtColor(padded, cv2.COLOR_BGR2RGB))
@@ -372,6 +382,12 @@ def apply_preprocessing_pil(
         effective_max = VLM_DEFAULT_MAX_DIM if resolved == "handwriting_vlm" else MAX_OCR_DIM
     else:
         effective_max = min(MAX_OCR_DIM, max(120, max_dim))
+
+    if resolved == "none":
+        resized, scale_factor = _resize_pil_if_needed(
+            rgb, max_dim=effective_max, upscale_small=False
+        )
+        return resized, orig_w, orig_h, scale_factor, resolved
 
     if provider == "ollama_vision":
         upscale_small = max(raw_w, raw_h) < 220 or (
@@ -425,7 +441,9 @@ def preprocess_image_file(
 ) -> PreprocessOutput:
     """Load an image file, preprocess it according to profile, and save PNG to out_path."""
     rgb = load_rgb_with_exif(src)
-    processed, orig_w, orig_h, scale_factor, resolved = apply_preprocessing_pil(
+    raw_w, raw_h = rgb.size
+    pad = _region_crop_pad(raw_w, raw_h) if region_crop else 0
+    processed, _orig_w, _orig_h, scale_factor, resolved = apply_preprocessing_pil(
         rgb,
         mode=mode,
         provider=provider,
@@ -437,9 +455,11 @@ def preprocess_image_file(
     processed.save(out_path, format="PNG")
     return PreprocessOutput(
         output_path=out_path,
-        orig_width=orig_w,
-        orig_height=orig_h,
+        orig_width=raw_w,
+        orig_height=raw_h,
         scale_factor=scale_factor,
         resolved_mode=resolved,
         preview_image=processed if keep_preview else None,
+        pad_x=pad,
+        pad_y=pad,
     )

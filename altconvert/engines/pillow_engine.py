@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 from altconvert.engines import BaseEngine, ConversionError
@@ -140,8 +141,14 @@ class PillowEngine(BaseEngine):
             return False
 
     def supported_conversions(self) -> set[tuple[str, str]]:
+        has_heif = importlib.util.find_spec("pillow_heif") is not None
+        has_svg = importlib.util.find_spec("PySide6.QtSvg") is not None
         pairs: set[tuple[str, str]] = set()
         for src in IMAGE_INPUTS:
+            if src in ("heic", "heif", "avif") and not has_heif:
+                continue
+            if src == "svg" and not has_svg:
+                continue
             for dst in IMAGE_OUTPUTS:
                 if src == dst or (src == "jpeg" and dst == "jpg"):
                     continue

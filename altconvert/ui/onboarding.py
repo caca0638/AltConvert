@@ -135,11 +135,18 @@ class OnboardingDialog(QDialog):
 
         self._config.first_run_completed = True
         self._config.start_with_windows = self.startup_check.isChecked()
-        self._config.context_menu_enabled = self.ctx_check.isChecked()
-        if self.ctx_check.isChecked() and not is_context_menu_installed():
-            install_context_menu()
-        elif not self.ctx_check.isChecked() and is_context_menu_installed():
-            uninstall_context_menu()
+        want_ctx = self.ctx_check.isChecked()
+        if want_ctx:
+            if not is_context_menu_installed():
+                ok, _msg = install_context_menu()
+                self._config.context_menu_enabled = ok
+            else:
+                self._config.context_menu_enabled = True
+        elif is_context_menu_installed():
+            ok, _msg = uninstall_context_menu()
+            self._config.context_menu_enabled = not ok
+        else:
+            self._config.context_menu_enabled = False
         set_windows_startup(self._config.start_with_windows)
         self._config.save()
         self.accept()

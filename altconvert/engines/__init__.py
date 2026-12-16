@@ -59,16 +59,25 @@ class EngineRegistry:
         except Exception:
             self._availability[engine.id] = False
 
+    def refresh_engine(self, engine_id: str) -> bool:
+        """Re-check availability of a single registered engine without probing others."""
+        eng = self._engines.get(engine_id)
+        if eng is None:
+            return False
+        try:
+            reset_fn = getattr(eng, "reset_availability_cache", None)
+            if callable(reset_fn):
+                reset_fn()
+            avail = bool(eng.is_available())
+        except Exception:
+            avail = False
+        self._availability[engine_id] = avail
+        return avail
+
     def refresh(self) -> None:
         """Re-check availability of all registered engines."""
-        for eng_id, eng in self._engines.items():
-            try:
-                reset_fn = getattr(eng, "reset_availability_cache", None)
-                if callable(reset_fn):
-                    reset_fn()
-                self._availability[eng_id] = bool(eng.is_available())
-            except Exception:
-                self._availability[eng_id] = False
+        for eng_id in list(self._engines.keys()):
+            self.refresh_engine(eng_id)
 
     def is_available(self, engine_id: str) -> bool:
         return self._availability.get(engine_id, False)

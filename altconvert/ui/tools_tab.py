@@ -141,6 +141,7 @@ class ToolsHubWidget(QWidget):
         self._watch_service = service
         service.file_converted.connect(self._on_watch_converted)
         service.file_failed.connect(self._on_watch_failed)
+        service.status_changed.connect(self._status_lbl.setText)
 
     def handle_dropped_files(self, files: list[Path]) -> bool:
         """Accept dragged PDFs or images directly inside Tools Hub."""
@@ -335,15 +336,26 @@ class ToolsHubWidget(QWidget):
         out_dir = src.parent / f"{src.stem}_split"
 
         def _work() -> tuple[str, Path | None]:
-            outs = split_pdf(
+            src_sz = src.stat().st_size if src.is_file() else 0
+            try:
+                outs = split_pdf(
+                    src,
+                    out_dir,
+                    mode=mode,
+                    page_spec=page_spec,
+                    chunk_size=chunk_size,
+                    password=pw,
+                )
+            except Exception as exc:
+                HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
+                raise
+            HistoryStore.append(
                 src,
-                out_dir,
-                mode=mode,
-                page_spec=page_spec,
-                chunk_size=chunk_size,
-                password=pw,
+                outs[0] if outs else None,
+                True,
+                t("tools.hist_split", count=len(outs)),
+                src_size=src_sz,
             )
-            HistoryStore.append(src, outs[0] if outs else None, True, f"Split ({len(outs)} PDF)")
             return t("tools.msg_done_count", count=len(outs)), outs[0] if outs else None
 
         self._run_async(_work)
@@ -358,6 +370,7 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_edited")
 
         def _work() -> tuple[str, Path | None]:
+            src_sz = src.stat().st_size if src.is_file() else 0
             try:
                 count = reorder_or_delete_pages(
                     src,
@@ -366,9 +379,14 @@ class ToolsHubWidget(QWidget):
                     delete_spec=spec if mode == "delete" else "",
                     password=pw,
                 )
+            except Exception as exc:
+                HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
+                raise
             finally:
                 _release_reserved_path(dst)
-            HistoryStore.append(src, dst, True, f"Pages ({count})")
+            HistoryStore.append(
+                src, dst, True, t("tools.hist_pages", count=count), src_size=src_sz
+            )
             return f"{dst.name} ({count})", dst
 
         self._run_async(_work)
@@ -381,12 +399,16 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_locked")
 
         def _work() -> tuple[str, Path | None]:
+            src_sz = src.stat().st_size if src.is_file() else 0
             try:
                 encrypt_pdf(src, dst, user_password=pw)
+            except Exception as exc:
+                HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
+                raise
             finally:
                 _release_reserved_path(dst)
-            HistoryStore.append(src, dst, True, "AES-256")
-            return f"AES-256: {dst.name}", dst
+            HistoryStore.append(src, dst, True, t("tools.hist_locked"), src_size=src_sz)
+            return f"{t('tools.hist_locked')}: {dst.name}", dst
 
         self._run_async(_work)
 
@@ -398,12 +420,16 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_unlocked")
 
         def _work() -> tuple[str, Path | None]:
+            src_sz = src.stat().st_size if src.is_file() else 0
             try:
                 decrypt_pdf(src, dst, password=pw)
+            except Exception as exc:
+                HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
+                raise
             finally:
                 _release_reserved_path(dst)
-            HistoryStore.append(src, dst, True, "Unlocked")
-            return f"OK: {dst.name}", dst
+            HistoryStore.append(src, dst, True, t("tools.hist_unlocked"), src_size=src_sz)
+            return f"{t('tools.hist_unlocked')}: {dst.name}", dst
 
         self._run_async(_work)
 
@@ -418,14 +444,20 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_watermark")
 
         def _work() -> tuple[str, Path | None]:
+            src_sz = src.stat().st_size if src.is_file() else 0
             try:
                 pages = watermark_pdf(
                     src, dst, text=wm_txt, opacity=opacity, angle=angle, password=pw
                 )
+            except Exception as exc:
+                HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
+                raise
             finally:
                 _release_reserved_path(dst)
-            HistoryStore.append(src, dst, True, f"Watermark ({pages}p)")
-            return f"{dst.name} ({pages}p)", dst
+            HistoryStore.append(
+                src, dst, True, t("tools.hist_watermark", count=pages), src_size=src_sz
+            )
+            return f"{dst.name} ({t('tools.hist_watermark', count=pages)})", dst
 
         self._run_async(_work)
 
@@ -536,7 +568,7 @@ class ToolsHubWidget(QWidget):
             if p not in self._img_files:
                 self._img_files.append(p)
                 tags = inspect_image_metadata_count(p)
-                self._img_list.addItem(f"{p.name}  (EXIF/meta: {tags})")
+                self._img_list.addItem(f"{p.name}  ({t('tools.img_meta_tag', count=tags)})")
 
     def _remove_selected_image(self) -> None:
         row = self._img_list.currentRow()
@@ -582,7 +614,9 @@ class ToolsHubWidget(QWidget):
                         scale_percent=scale_pct,
                         quality=quality,
                     )
-                    HistoryStore.append(src, dst, True, "ImageTools", src_size=src_sz)
+                    HistoryStore.append(
+                        src, dst, True, t("tools.hist_image_tools"), src_size=src_sz
+                    )
                     if first_out is None:
                         first_out = dst
                     ok += 1
@@ -1078,7 +1112,7 @@ class ToolsHubWidget(QWidget):
     def _scan_watch_now(self) -> None:
         if self._watch_service is None:
             return
-        queued = self._watch_service.scan_now(require_stability=False)
+        queued = self._watch_service.scan_now(require_stability=False, include_seeded=True)
         self._emit_status(t("tools.msg_watch_scanned", count=queued), kind="info")
 
     def _on_watch_converted(self, src: str, dst: str, rule_name: str) -> None:
@@ -1122,8 +1156,7 @@ class ToolsHubWidget(QWidget):
         self, ok: bool, msg: str, out_path: Path | None, worker: _TaskWorker
     ) -> None:
         self._emit_status(msg, kind="success" if ok else "error", out_path=out_path)
-        if ok:
-            self.history_updated.emit()
+        self.history_updated.emit()
 
     def _cleanup_worker(self, worker: _TaskWorker) -> None:
         if worker in self._workers:

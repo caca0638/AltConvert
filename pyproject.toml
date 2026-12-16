@@ -1,6 +1,6 @@
 [project]
 name = "altconvert"
-version = "1.6.2"
+version = "1.6.3"
 description = "Offline-first Windows desktop & radial-menu file converter, OCR Studio, and web-to-PDF/MP3 utility"
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }

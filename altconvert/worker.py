@@ -89,6 +89,8 @@ def _release_reserved_path(dst: Path) -> None:
 
 def _output_verified(dst: Path) -> bool:
     if dst.is_file() and dst.stat().st_size > 0:
+        if dst.suffix.lower() == ".txt":
+            return bool(dst.read_text(encoding="utf-8", errors="replace").strip())
         return True
     first_page = dst.with_name(f"{dst.stem}_s1{dst.suffix}")
     return first_page.is_file() and first_page.stat().st_size > 0
@@ -608,6 +610,10 @@ class ConversionWorker(QThread):
                         )
             else:
                 engine.convert_cancellable(src, dst, cancel_event=self._cancel_event)
+        except BaseException:
+            if dst.resolve() != src.resolve():
+                dst.unlink(missing_ok=True)
+            raise
         finally:
             _release_reserved_path(dst)
         actual_dst = dst

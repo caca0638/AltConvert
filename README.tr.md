@@ -39,14 +39,14 @@ Hazır Windows paketleri Python gerektirmez. [Releases](https://github.com/caca0
 
 | Paket | Açıklama |
 |---|---|
-| `AltConvert-v1.6.2-win64-setup.exe` | Standart Windows kurulumu (`--onedir`, hızlı açılış, kısayollar, opsiyonel sağ tık menüsü, temiz kaldırma) |
-| `AltConvert-v1.6.2-win64-portable.zip` | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
-| `AltConvert-v1.6.2-win64.exe` | Tek dosya taşınabilir EXE |
+| `AltConvert-v1.6.3-win64-setup.exe` | Standart Windows kurulumu (`--onedir`, hızlı açılış, kısayollar, opsiyonel sağ tık menüsü, temiz kaldırma) |
+| `AltConvert-v1.6.3-win64-portable.zip` | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
+| `AltConvert-v1.6.3-win64.exe` | Tek dosya taşınabilir EXE |
 
 Uygulama henüz ticari kod imzalama sertifikasına sahip olmadığı için ilk açılışta Windows SmartScreen uyarısı çıkabilir. İndirdiğiniz dosyayı `SHA256SUMS.txt` ile doğruladıktan sonra **Ek bilgi -> Yine de çalıştır** diyebilirsiniz:
 
 ```powershell
-Get-FileHash .\AltConvert-v1.6.2-win64-setup.exe -Algorithm SHA256
+Get-FileHash .\AltConvert-v1.6.3-win64-setup.exe -Algorithm SHA256
 ```
 
 ### Kaynaktan çalıştırma

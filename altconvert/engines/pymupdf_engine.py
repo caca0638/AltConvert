@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
+import tempfile
 import threading
 import warnings
 from collections.abc import Callable
@@ -133,33 +135,41 @@ class PyMuPDFEngine(BaseEngine):
                     raise ConversionError(f"Şifreli PDF dosyası dönüştürülemiyor: {src.name}")
 
                 if dst_ext == "txt":
-                    pages_text = [doc[i].get_text("text") for i in range(len(doc))]
-                    dst.write_text("\n\n".join(pages_text), encoding="utf-8")
+                    pages_text: list[str] = []
+                    for i in range(len(doc)):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise ConversionError("PDF dönüşümü iptal edildi.")
+                        pages_text.append(doc[i].get_text("text"))
+                    with tempfile.TemporaryDirectory(
+                        prefix=".altconvert_pdf_", dir=dst.parent
+                    ) as tmp:
+                        staged = Path(tmp) / "output.txt"
+                        staged.write_text("\n\n".join(pages_text), encoding="utf-8")
+                        _check_pdf_cancelled(cancel_event)
+                        staged.replace(dst)
                     return
 
                 if dst_ext in ("png", "jpg"):
-                    if len(doc) == 0:
+                    total = len(doc)
+                    if total == 0:
                         raise ConversionError("PDF boş, sayfa bulunamadı.")
-                    if len(doc) == 1:
-                        pix = doc[0].get_pixmap(dpi=150)
-                        pix.save(str(dst))
-                    else:
-                        total = len(doc)
-                        written_pages: list[Path] = []
-                        try:
-                            for i in range(total):
-                                if cancel_event is not None and cancel_event.is_set():
-                                    raise ConversionError("PDF dönüşümü iptal edildi.")
-                                pix = doc[i].get_pixmap(dpi=150)
-                                page_dst = dst.with_name(f"{dst.stem}_s{i + 1}{dst.suffix}")
-                                pix.save(str(page_dst))
-                                written_pages.append(page_dst)
-                                if progress_callback is not None:
-                                    progress_callback(int(((i + 1) / total) * 100))
-                        except Exception:
-                            for partial in written_pages:
-                                partial.unlink(missing_ok=True)
-                            raise
+                    with tempfile.TemporaryDirectory(
+                        prefix=".altconvert_pdf_", dir=dst.parent
+                    ) as tmp:
+                        stage = Path(tmp)
+                        pages: list[Path] = []
+                        for i in range(total):
+                            _check_pdf_cancelled(cancel_event)
+                            page = stage / f"page_{i + 1}{dst.suffix}"
+                            doc[i].get_pixmap(dpi=150).save(str(page))
+                            pages.append(page)
+                            if total > 1 and progress_callback is not None:
+                                progress_callback(int(((i + 1) / total) * 100))
+                        _check_pdf_cancelled(cancel_event)
+                        if total == 1:
+                            pages[0].replace(dst)
+                        else:
+                            publish_pdf_page_images(pages, dst)
                     return
 
                 raise ConversionError(f"Desteklenmeyen hedef format: {dst_ext}")
@@ -169,6 +179,40 @@ class PyMuPDFEngine(BaseEngine):
             raise
         except Exception as exc:
             raise ConversionError(f"PDF dönüştürülemedi ({src.name}): {exc}") from exc
+
+
+def _check_pdf_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise ConversionError("PDF dönüşümü iptal edildi.")
+
+
+def publish_pdf_page_images(pages: list[Path], dst: Path) -> Path:
+    """Publish rendered pages, backing up any destinations before replacing them."""
+    if not pages:
+        raise ConversionError(f"Çıktı dosyası üretilemedi: {dst.name}")
+
+    targets = [dst.with_name(f"{dst.stem}_s{i}{dst.suffix}") for i in range(1, len(pages) + 1)]
+    backups: dict[Path, Path] = {}
+    for i, target in enumerate(targets, start=1):
+        if target.exists():
+            backup = pages[0].parent / f"backup_{i}"
+            shutil.copy2(target, backup)
+            backups[target] = backup
+
+    published: list[Path] = []
+    try:
+        for page, target in zip(pages, targets, strict=True):
+            page.replace(target)
+            published.append(target)
+    except OSError:
+        for target in reversed(published):
+            previous = backups.get(target)
+            if previous is None:
+                target.unlink(missing_ok=True)
+            else:
+                previous.replace(target)
+        raise
+    return targets[0]
 
 
 def _fallback_pdf_to_docx(
@@ -454,29 +498,36 @@ def compress_pdf(src: Path, dst: Path, dpi: int = 150) -> None:
                             if xref in seen_xrefs or xref <= 0 or smask > 0:
                                 continue
                             seen_xrefs.add(xref)
-                            base_img = doc.extract_image(xref)
-                            if not base_img or not base_img.get("image"):
+                            try:
+                                base_img = doc.extract_image(xref)
+                                if not base_img or not base_img.get("image"):
+                                    continue
+                                w = int(base_img.get("width", 0))
+                                h = int(base_img.get("height", 0))
+                                if max(w, h) <= max_side:
+                                    continue
+                                with Image.open(io.BytesIO(base_img["image"])) as raw_im:
+                                    has_alpha = (
+                                        raw_im.mode in ("RGBA", "LA")
+                                        or "transparency" in raw_im.info
+                                    )
+                                    if has_alpha:
+                                        bg = Image.new("RGB", raw_im.size, (255, 255, 255))
+                                        rgba = raw_im.convert("RGBA")
+                                        bg.paste(rgba, mask=rgba.split()[-1])
+                                        pil_im: Image.Image = bg
+                                    elif raw_im.mode in ("RGB", "L"):
+                                        pil_im = raw_im.copy()
+                                    else:
+                                        pil_im = raw_im.convert("RGB")
+                                    pil_im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                                    buf = io.BytesIO()
+                                    pil_im.save(buf, format="JPEG", quality=jpeg_q, optimize=True)
+                                    new_bytes = buf.getvalue()
+                                if len(new_bytes) < len(base_img["image"]):
+                                    page.replace_image(xref, stream=new_bytes)
+                            except Exception:
                                 continue
-                            w = int(base_img.get("width", 0))
-                            h = int(base_img.get("height", 0))
-                            if max(w, h) <= max_side:
-                                continue
-                            with Image.open(io.BytesIO(base_img["image"])) as raw_im:
-                                if raw_im.mode in ("RGBA", "LA") or "transparency" in raw_im.info:
-                                    bg = Image.new("RGB", raw_im.size, (255, 255, 255))
-                                    rgba = raw_im.convert("RGBA")
-                                    bg.paste(rgba, mask=rgba.split()[-1])
-                                    pil_im: Image.Image = bg
-                                elif raw_im.mode in ("RGB", "L"):
-                                    pil_im = raw_im.copy()
-                                else:
-                                    pil_im = raw_im.convert("RGB")
-                                pil_im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-                                buf = io.BytesIO()
-                                pil_im.save(buf, format="JPEG", quality=jpeg_q, optimize=True)
-                                new_bytes = buf.getvalue()
-                            if len(new_bytes) < len(base_img["image"]):
-                                page.replace_image(xref, stream=new_bytes)
                 except Exception:
                     pass
             doc.save(str(dst), garbage=4, deflate=True, clean=True)

@@ -23,12 +23,19 @@ from altconvert.ui.theme import get_palette
 
 
 def _infer_status_key(status: str) -> str | None:
-    low = (status or "").strip().lower()
+    low = (
+        (status or "")
+        .strip()
+        .replace("İ", "i")
+        .lower()
+        .replace("ı", "i")
+        .replace("\u0307", "")
+    )
     if low in ("queued", "bekliyor", "en cola"):
         return "queued"
-    if any(k in low for k in ("tamam", "başarılı", "done", "complet", "listo")):
+    if any(k in low for k in ("tamam", "başarili", "done", "complet", "listo")):
         return "done"
-    if any(k in low for k in ("hata", "başarısız", "error", "fail")):
+    if any(k in low for k in ("hata", "başarisiz", "error", "fail")):
         return "error"
     if any(k in low for k in ("işlen", "dönüştür", "convert", "running")):
         return "running"
@@ -92,6 +99,7 @@ class ConversionQueueTable(QTableWidget):
         super().__init__(0, 6, parent)
         self._items_data: list[dict[str, object]] = []
         self._theme = "dark"
+        self._row_removal_enabled = True
         self.apply_language()
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         resize_to_contents = QHeaderView.ResizeMode.ResizeToContents
@@ -103,6 +111,15 @@ class ConversionQueueTable(QTableWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.verticalHeader().setVisible(False)
         self.itemSelectionChanged.connect(self._on_selection_changed)
+
+    def set_row_removal_enabled(self, enabled: bool) -> None:
+        self._row_removal_enabled = enabled
+        for row in range(self.rowCount()):
+            cell = self.cellWidget(row, 5)
+            if cell is not None:
+                button = cell.findChild(QPushButton, "QueueRemoveBtn")
+                if button is not None:
+                    button.setEnabled(enabled)
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme or "dark"
@@ -232,6 +249,7 @@ class ConversionQueueTable(QTableWidget):
 
         rm_btn = QPushButton("×", holder)
         rm_btn.setObjectName("QueueRemoveBtn")
+        rm_btn.setEnabled(self._row_removal_enabled)
         rm_btn.setToolTip(t("queue.remove_tip"))
         rm_btn.setFixedSize(22, 22)
         rm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -241,6 +259,8 @@ class ConversionQueueTable(QTableWidget):
         return holder
 
     def remove_by_path(self, src_file: Path) -> None:
+        if not self._row_removal_enabled:
+            return
         for r, entry in enumerate(self._items_data):
             if entry["file"] == src_file:
                 self._items_data.pop(r)

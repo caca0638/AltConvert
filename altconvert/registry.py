@@ -91,7 +91,11 @@ def _build_conversion_rules() -> dict[str, dict[str, tuple[str, ...]]]:
         "docx": DOC_ENGINES,
         "txt": DOC_ENGINES,
     }
-    rules["htm"] = {"pdf": ("web_pdf", *DOC_ENGINES)}
+    rules["htm"] = {
+        "pdf": ("web_pdf", *DOC_ENGINES),
+        "docx": DOC_ENGINES,
+        "txt": DOC_ENGINES,
+    }
     rules["url"] = {"pdf": ("web_pdf",), "mp3": ("web_audio",)}
 
     # Spreadsheets
@@ -135,8 +139,9 @@ def _build_conversion_rules() -> dict[str, dict[str, tuple[str, ...]]]:
 CONVERSION_RULES: dict[str, dict[str, tuple[str, ...]]] = _build_conversion_rules()
 
 
-def create_default_registry() -> EngineRegistry:
+def create_default_registry(ocr_kwargs: dict[str, object] | None = None) -> EngineRegistry:
     """Create and populate the default EngineRegistry with all engines."""
+    ocr_engine = OcrEngine(**ocr_kwargs) if ocr_kwargs else OcrEngine()  # type: ignore[arg-type]
     return EngineRegistry(
         engines=[
             PillowEngine(),
@@ -147,7 +152,7 @@ def create_default_registry() -> EngineRegistry:
             WpsComEngine(),
             LibreOfficeEngine(),
             FFmpegEngine(),
-            OcrEngine(),
+            ocr_engine,
             WebPdfEngine(),
             WebAudioEngine(),
         ]

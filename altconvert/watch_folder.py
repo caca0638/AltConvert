@@ -8,13 +8,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
-from altconvert.config import AppConfig, HistoryStore
+from altconvert.config import AppConfig, HistoryStore, parse_bool
 from altconvert.engines import ConversionError, EngineRegistry
 from altconvert.engines.ffmpeg_engine import FFmpegEngine
 from altconvert.engines.ocr_engine import OcrEngine
 from altconvert.engines.pillow_engine import PillowEngine
+from altconvert.engines.pymupdf_engine import PyMuPDFEngine
 from altconvert.engines.web_audio_engine import WebAudioEngine
 from altconvert.i18n import t
 from altconvert.logging_setup import get_logger
@@ -71,9 +72,9 @@ class WatchFolderRule:
             extensions=exts,
             target_ext=str(data.get("target_ext") or "pdf").strip().lower().lstrip(".") or "pdf",
             pipeline_id=str(data.get("pipeline_id") or "").strip(),
-            trash_original=bool(data.get("trash_original", False)),
-            recursive=bool(data.get("recursive", False)),
-            enabled=bool(data.get("enabled", True)),
+            trash_original=parse_bool(data.get("trash_original"), False),
+            recursive=parse_bool(data.get("recursive"), False),
+            enabled=parse_bool(data.get("enabled"), True),
         )
 
     def resolved_output_dir(self) -> Path:
@@ -181,8 +182,41 @@ def execute_watch_rule_on_file(
                 cancel_event=cancel_event,
                 audio_bitrate=config.audio_bitrate,
             )
+        elif isinstance(engine, PyMuPDFEngine):
+            engine.convert_cancellable(src, dst, cancel_event=cancel_event)
+            if (
+                src_ext == "pdf"
+                and target_ext == "txt"
+                and dst.is_file()
+                and not dst.read_text(encoding="utf-8", errors="ignore").strip()
+            ):
+                ocr_fb = registry.get_engine("ocr")
+                fb_ready = False
+                if isinstance(ocr_fb, OcrEngine):
+                    configured_fb = ocr_fb.with_config(
+                        language=config.ocr_language,
+                        enhance_contrast=config.ocr_enhance_contrast,
+                        provider=config.ocr_provider,
+                        preprocess_mode=config.ocr_preprocess_mode,
+                        ollama_base_url=config.ollama_base_url,
+                        ollama_vision_model=config.ollama_vision_model,
+                    )
+                    fb_ready = configured_fb.is_available()
+                    if fb_ready:
+                        configured_fb.convert_cancellable(
+                            src, dst, cancel_event=cancel_event
+                        )
+                if not fb_ready:
+                    dst.unlink(missing_ok=True)
+                    raise ConversionError(
+                        "PDF taranmış (metin katmanı yok) ve OCR motoru kurulu değil."
+                    )
         else:
             engine.convert_cancellable(src, dst, cancel_event=cancel_event)
+    except BaseException:
+        if dst.resolve() != src.resolve():
+            dst.unlink(missing_ok=True)
+        raise
     finally:
         _release_reserved_path(dst)
 
@@ -217,7 +251,8 @@ class _WatchJobWorker(QThread):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self._jobs = list(jobs)
+        self.jobs = list(jobs)
+        self.succeeded: set[tuple[Path, str]] = set()
         self._registry = registry
         self._config = config
         self._cancel = threading.Event()
@@ -226,21 +261,26 @@ class _WatchJobWorker(QThread):
         self._cancel.set()
 
     def run(self) -> None:
-        for src, rule in self._jobs:
-            if self._cancel.is_set():
-                break
-            src_size = src.stat().st_size if src.is_file() else 0
-            try:
-                dst = execute_watch_rule_on_file(
-                    src, rule, self._registry, self._config, cancel_event=self._cancel
-                )
-                HistoryStore.append(src, dst, True, f"[Watch: {rule.name}]", src_size=src_size)
-                self.item_succeeded.emit(str(src), str(dst), rule.name)
-            except Exception as exc:
-                _log.error("WatchFolder error (%s -> %s): %s", rule.name, src.name, exc)
-                HistoryStore.append(src, None, False, str(exc), src_size=src_size)
-                self.item_failed.emit(str(src), str(exc), rule.name)
-        self.batch_done.emit()
+        try:
+            for src, rule in self.jobs:
+                if self._cancel.is_set():
+                    break
+                src_size = 0
+                try:
+                    if src.is_file():
+                        src_size = src.stat().st_size
+                    dst = execute_watch_rule_on_file(
+                        src, rule, self._registry, self._config, cancel_event=self._cancel
+                    )
+                    self.succeeded.add((src, rule.id))
+                    HistoryStore.append(src, dst, True, f"[Watch: {rule.name}]", src_size=src_size)
+                    self.item_succeeded.emit(str(src), str(dst), rule.name)
+                except Exception as exc:
+                    _log.error("WatchFolder error (%s -> %s): %s", rule.name, src.name, exc)
+                    HistoryStore.append(src, None, False, str(exc), src_size=src_size)
+                    self.item_failed.emit(str(src), str(exc), rule.name)
+        finally:
+            self.batch_done.emit()
 
 
 class WatchFolderService(QObject):
@@ -266,7 +306,10 @@ class WatchFolderService(QObject):
         self._timer.timeout.connect(self._on_tick)
         # Signature map: (rule_id, resolved_src) -> (size, mtime_ns)
         self._pending_stability: dict[tuple[str, str], tuple[int, int]] = {}
+        self._seeded: dict[tuple[str, str], tuple[int, int]] = {}
         self._processed: dict[tuple[str, str], tuple[int, int]] = {}
+        self._retryable: set[tuple[str, str]] = set()
+        self._known_rule_ids: set[str] = set()
         self._worker: _WatchJobWorker | None = None
         self._retired_workers: list[_WatchJobWorker] = []
         self._running = False
@@ -291,13 +334,15 @@ class WatchFolderService(QObject):
             if w.isRunning():
                 w.request_cancel()
                 w.wait(5000)
+        if self._worker is not None and not self._worker.isRunning():
+            self._remember_incomplete_jobs(self._worker)
         self._worker = None
         self._retired_workers.clear()
 
     def reload_rules(self) -> None:
         """Refresh tracking when watch-folder rules change in Settings/Tools."""
         if self._running:
-            self._seed_existing_files()
+            self._seed_existing_files(only_new_rules=True)
 
     def _iter_rule_files(self, rule: WatchFolderRule) -> list[Path]:
         src_root = Path(rule.source_dir)
@@ -332,20 +377,33 @@ class WatchFolderService(QObject):
             pass
         return sorted(found)
 
-    def _seed_existing_files(self) -> None:
+    def _seed_existing_files(self, *, only_new_rules: bool = False) -> None:
         """Snapshot already-present files so enabling a watch folder only converts new arrivals."""
-        for rule in self.rules():
+        current_rules = self.rules()
+        active_rule_ids = {r.id for r in current_rules}
+        for rule in current_rules:
+            if only_new_rules and rule.id in self._known_rule_ids:
+                continue
             for fpath in self._iter_rule_files(rule):
                 try:
                     st = fpath.stat()
                     key = (rule.id, str(fpath.resolve()))
-                    if key not in self._processed:
-                        self._processed[key] = (st.st_size, st.st_mtime_ns)
+                    if (
+                        key not in self._processed
+                        and key not in self._seeded
+                        and key not in self._pending_stability
+                    ):
+                        self._seeded[key] = (st.st_size, st.st_mtime_ns)
                 except OSError:
                     continue
+        self._known_rule_ids = active_rule_ids
 
     def collect_ready_jobs(
-        self, *, require_stability: bool = True
+        self,
+        *,
+        require_stability: bool = True,
+        include_seeded: bool = False,
+        retry_failed: bool = False,
     ) -> list[tuple[Path, WatchFolderRule]]:
         """Discover newly arrived stable files ready for conversion."""
         ready: list[tuple[Path, WatchFolderRule]] = []
@@ -364,7 +422,10 @@ class WatchFolderService(QObject):
                 if st.st_size <= 0:
                     continue
                 active_keys.add(key)
-                if self._processed.get(key) == sig:
+                retry = retry_failed and key in self._retryable
+                if self._processed.get(key) == sig and not retry:
+                    continue
+                if not include_seeded and self._seeded.get(key) == sig:
                     continue
                 if require_stability:
                     prev = self._pending_stability.get(key)
@@ -372,7 +433,9 @@ class WatchFolderService(QObject):
                         self._pending_stability[key] = sig
                         continue
                 self._pending_stability.pop(key, None)
+                self._seeded.pop(key, None)
                 self._processed[key] = sig
+                self._retryable.discard(key)
                 ready.append((fpath, rule))
 
         for stale in list(self._pending_stability.keys()):
@@ -381,36 +444,52 @@ class WatchFolderService(QObject):
         return ready
 
     def _on_tick(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return
         jobs = self.collect_ready_jobs(require_stability=True)
         if not jobs:
             return
         self._launch_jobs(jobs)
 
-    def scan_now(self, *, require_stability: bool = False) -> int:
+    def scan_now(
+        self, *, require_stability: bool = False, include_seeded: bool = False
+    ) -> int:
         """Manually trigger an immediate scan; returns number of queued files."""
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return 0
-        jobs = self.collect_ready_jobs(require_stability=require_stability)
+        jobs = self.collect_ready_jobs(
+            require_stability=require_stability,
+            include_seeded=include_seeded,
+            retry_failed=True,
+        )
         if jobs:
             self._launch_jobs(jobs)
         return len(jobs)
 
     def _launch_jobs(self, jobs: list[tuple[Path, WatchFolderRule]]) -> None:
         worker = _WatchJobWorker(jobs, self._registry, self._config, self)
-        worker.item_succeeded.connect(self.file_converted.emit)
-        worker.item_failed.connect(self.file_failed.emit)
-        worker.finished.connect(lambda w=worker: self._on_worker_finished(w))
+        worker.item_succeeded.connect(self.file_converted)
+        worker.item_failed.connect(self.file_failed)
+        worker.finished.connect(self._on_worker_finished)
         self._worker = worker
         self._retired_workers.append(worker)
         self.status_changed.emit(t("tools.watch_processing", count=len(jobs)))
         worker.start()
 
-    def _on_worker_finished(self, worker: _WatchJobWorker) -> None:
+    @Slot()
+    def _on_worker_finished(self) -> None:
+        worker = self.sender()
+        if not isinstance(worker, _WatchJobWorker):
+            return
         if self._worker is worker:
+            self._remember_incomplete_jobs(worker)
             self._worker = None
         if worker in self._retired_workers:
             self._retired_workers.remove(worker)
         worker.deleteLater()
         self.status_changed.emit(t("tools.watch_watching"))
+
+    def _remember_incomplete_jobs(self, worker: _WatchJobWorker) -> None:
+        for src, rule in worker.jobs:
+            if (src, rule.id) not in worker.succeeded:
+                self._retryable.add((rule.id, str(src.resolve())))

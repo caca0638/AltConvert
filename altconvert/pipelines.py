@@ -12,12 +12,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from altconvert.config import parse_bool
 from altconvert.engines import ConversionError, EngineRegistry
 from altconvert.engines.ffmpeg_engine import AUDIO_FORMATS, VIDEO_FORMATS, FFmpegEngine
 from altconvert.engines.image_tools import SUPPORTED_IMAGE_TOOL_EXTS, process_image
+from altconvert.engines.ocr_engine import OcrEngine
 from altconvert.engines.pdf_tools import watermark_pdf
 from altconvert.engines.pillow_engine import PillowEngine
-from altconvert.engines.pymupdf_engine import compress_pdf
+from altconvert.engines.pymupdf_engine import PyMuPDFEngine, compress_pdf
 from altconvert.engines.web_audio_engine import WebAudioEngine
 from altconvert.logging_setup import get_logger
 from altconvert.registry import CONVERSION_RULES
@@ -76,17 +78,17 @@ class PipelineProfile:
             id=raw_id,
             name=raw_name,
             target_ext=target_ext,
-            strip_metadata=bool(data.get("strip_metadata", False)),
+            strip_metadata=parse_bool(data.get("strip_metadata"), False),
             max_width=_int("max_width", 0, 0, 16000),
             max_height=_int("max_height", 0, 0, 16000),
             scale_percent=_int("scale_percent", 100, 5, 400),
             quality=_int("quality", 85, 40, 100),
-            compress_pdf=bool(data.get("compress_pdf", False)),
+            compress_pdf=parse_bool(data.get("compress_pdf"), False),
             pdf_dpi=_int("pdf_dpi", 150, 72, 300),
             watermark_text=str(data.get("watermark_text") or "").strip(),
             audio_bitrate=br,
             video_quality_preset=vp,
-            trash_original=bool(data.get("trash_original", False)),
+            trash_original=parse_bool(data.get("trash_original"), False),
         )
 
     def summary(self) -> str:
@@ -259,6 +261,18 @@ def run_pipeline_on_file(
                         audio_bitrate=profile.audio_bitrate,
                         video_quality_preset=profile.video_quality_preset,
                     )
+                elif isinstance(engine, OcrEngine):
+                    isolated_ocr = engine.with_config(
+                        language=engine.language,
+                        enhance_contrast=engine.enhance_contrast,
+                        provider=engine.provider,
+                        preprocess_mode=engine.preprocess_mode,
+                        ollama_base_url=engine.ollama_base_url,
+                        ollama_vision_model=engine.ollama_vision_model,
+                    )
+                    isolated_ocr.convert_cancellable(
+                        work_src, stage_out, cancel_event=cancel_event
+                    )
                 elif isinstance(engine, WebAudioEngine):
                     engine.convert_cancellable(
                         work_src,
@@ -266,6 +280,35 @@ def run_pipeline_on_file(
                         cancel_event=cancel_event,
                         audio_bitrate=profile.audio_bitrate,
                     )
+                elif isinstance(engine, PyMuPDFEngine):
+                    engine.convert_cancellable(work_src, stage_out, cancel_event=cancel_event)
+                    if (
+                        src_ext == "pdf"
+                        and dst_ext == "txt"
+                        and stage_out.is_file()
+                        and not stage_out.read_text(encoding="utf-8", errors="ignore").strip()
+                    ):
+                        ocr_fb = registry.get_engine("ocr")
+                        fb_ready = False
+                        if isinstance(ocr_fb, OcrEngine):
+                            isolated_fb = ocr_fb.with_config(
+                                language=ocr_fb.language,
+                                enhance_contrast=ocr_fb.enhance_contrast,
+                                provider=ocr_fb.provider,
+                                preprocess_mode=ocr_fb.preprocess_mode,
+                                ollama_base_url=ocr_fb.ollama_base_url,
+                                ollama_vision_model=ocr_fb.ollama_vision_model,
+                            )
+                            fb_ready = isolated_fb.is_available()
+                            if fb_ready:
+                                isolated_fb.convert_cancellable(
+                                    work_src, stage_out, cancel_event=cancel_event
+                                )
+                        if not fb_ready:
+                            stage_out.unlink(missing_ok=True)
+                            raise ConversionError(
+                                "PDF taranmış (metin katmanı yok) ve OCR motoru kurulu değil."
+                            )
                 else:
                     engine.convert_cancellable(work_src, stage_out, cancel_event=cancel_event)
 

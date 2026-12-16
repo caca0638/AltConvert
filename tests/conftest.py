@@ -62,6 +62,15 @@ def qt_cleanup(qapp):
 
 
 @pytest.fixture(autouse=True)
+def default_test_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep auto language deterministic ('tr') across CI locales without production hooks."""
+    import altconvert.i18n as i18n_mod
+
+    monkeypatch.setattr(i18n_mod, "detect_system_language", lambda: "tr")
+    i18n_mod.set_language("tr")
+
+
+@pytest.fixture(autouse=True)
 def isolated_appdata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate %LOCALAPPDATA% and %APPDATA% to a temporary directory for every test."""
     fake_local = tmp_path / "AppData" / "Local"

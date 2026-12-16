@@ -9,7 +9,9 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 $Version = (uv run python -c "import altconvert; print(altconvert.__version__)").Trim()
-if (-not $Version) { $Version = "1.6.2" }
+if (-not $Version) {
+    throw "Could not determine altconvert.__version__"
+}
 
 $running = Get-Process -Name "AltConvert" -ErrorAction SilentlyContinue
 if ($running) {

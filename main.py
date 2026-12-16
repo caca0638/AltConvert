@@ -137,9 +137,16 @@ class AltConvertApp:
         self._pending_ipc_files: list[Path] = []
         self._main_window_ready = False
 
-        self.registry = create_default_registry()
-        self._sync_registry_ocr_config()
-        self.registry.refresh()
+        self.registry = create_default_registry(
+            ocr_kwargs={
+                "language": self.config.ocr_language,
+                "enhance_contrast": self.config.ocr_enhance_contrast,
+                "provider": self.config.ocr_provider,
+                "preprocess_mode": self.config.ocr_preprocess_mode,
+                "ollama_base_url": self.config.ollama_base_url,
+                "ollama_vision_model": self.config.ollama_vision_model,
+            }
+        )
         self.menu = RadialMenu()
         self.menu.set_theme(self.config.theme)
 
@@ -210,9 +217,13 @@ class AltConvertApp:
 
         ocr_eng = self.registry.get_engine("ocr")
         if isinstance(ocr_eng, OcrEngine):
+            ocr_eng.language = self.config.ocr_language
+            ocr_eng.enhance_contrast = self.config.ocr_enhance_contrast
             ocr_eng.provider = self.config.ocr_provider
+            ocr_eng.preprocess_mode = self.config.ocr_preprocess_mode
             ocr_eng.ollama_base_url = self.config.ollama_base_url
             ocr_eng.ollama_vision_model = self.config.ollama_vision_model
+            self.registry.refresh_engine("ocr")
 
     def start(self) -> None:
         from altconvert.i18n import set_language
@@ -371,11 +382,19 @@ class AltConvertApp:
             ollama_vision_model=self.config.ollama_vision_model,
         )
 
+    def _cleanup_worker(self, pool: list, worker) -> None:
+        if worker in pool:
+            pool.remove(worker)
+        worker.deleteLater()
+        if not self._workers and not self._url_workers:
+            self.main_window.reset_batch_controls()
+
     def _launch_worker(self, worker: ConversionWorker) -> None:
         worker.progress_changed.connect(self.main_window.set_progress)
         worker.item_status_changed.connect(self.main_window.update_queue_item_status)
         worker.paused_state_changed.connect(self.main_window.set_paused_state)
         worker.finished_batch.connect(lambda res, w=worker: self._on_batch_done(res, w))
+        worker.finished.connect(lambda w=worker: self._cleanup_worker(self._workers, w))
         self._workers.append(worker)
         worker.start()
 
@@ -422,6 +441,7 @@ class AltConvertApp:
                 pairs, failed, first_out, w, e
             )
         )
+        worker.finished.connect(lambda w=worker: self._cleanup_worker(self._url_workers, w))
         self._url_workers.append(worker)
         worker.start()
 
@@ -433,10 +453,6 @@ class AltConvertApp:
         worker: UrlConvertWorker,
         target_ext: str = "pdf",
     ) -> None:
-        if worker in self._url_workers:
-            self._url_workers.remove(worker)
-        worker.deleteLater()
-
         from altconvert.config import HistoryStore
 
         records: list[tuple[Path | str, Path | None, bool, str, int | None]] = [
@@ -447,7 +463,7 @@ class AltConvertApp:
         ok_count = len(pairs)
         err_count = len(failed)
         err_msg = failed[0][1] if failed else ""
-        still_running = bool(self._workers or self._url_workers)
+        still_running = any(w is not worker for w in self._url_workers) or bool(self._workers)
         self.main_window.set_batch_completed(
             ok_count,
             err_count,
@@ -473,10 +489,6 @@ class AltConvertApp:
             self.tray.notify(t("notify.web_err_title", ext=ext_upper), err_msg, error=True)
 
     def _on_batch_done(self, result: BatchResult, worker: ConversionWorker) -> None:
-        if worker in self._workers:
-            self._workers.remove(worker)
-        worker.deleteLater()
-
         from altconvert.config import HistoryStore
 
         records: list[tuple[Path | str, Path | None, bool, str, int | None]] = [
@@ -501,7 +513,7 @@ class AltConvertApp:
             )
             return
 
-        still_running = bool(self._workers or self._url_workers)
+        still_running = any(w is not worker for w in self._workers) or bool(self._url_workers)
         self.main_window.set_batch_completed(
             ok_count,
             err_count,

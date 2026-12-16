@@ -3,7 +3,7 @@
 
 #define MyAppName "AltConvert"
 #ifndef MyAppVersion
-#define MyAppVersion "1.6.2"
+#define MyAppVersion "1.6.3"
 #endif
 #define MyAppPublisher "Çağatay Kendir"
 #define MyAppURL "https://github.com/caca0638/AltConvert"

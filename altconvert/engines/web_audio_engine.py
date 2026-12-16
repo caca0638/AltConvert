@@ -142,15 +142,12 @@ class WebAudioEngine(BaseEngine):
                 raise ConversionError(f"yt-dlp başlatılamadı: {exc}") from exc
 
             if res.cancelled:
-                dst.unlink(missing_ok=True)
                 raise ConversionError("Web MP3 işlemi iptal edildi.")
             if res.timed_out:
-                dst.unlink(missing_ok=True)
                 raise ConversionError(
                     f"İndirme zaman aşımına uğradı ({int(timeout)} sn): {clean_url}"
                 )
             if res.returncode != 0:
-                dst.unlink(missing_ok=True)
                 err_txt = res.stderr.strip()
                 last_line = err_txt.splitlines()[-1] if err_txt else clean_url
                 raise ConversionError(
@@ -159,7 +156,6 @@ class WebAudioEngine(BaseEngine):
 
             produced = sorted(work_dir.glob("*.mp3"))
             if not produced or produced[0].stat().st_size < 128:
-                dst.unlink(missing_ok=True)
                 raise ConversionError(f"Geçerli bir MP3 dosyası üretilemedi: {clean_url}")
 
             tmp_dst = dst.with_suffix(".mp3.part")

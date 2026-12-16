@@ -44,7 +44,7 @@ def _validate_download_url(url: str) -> None:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or host not in _ALLOWED_DOWNLOAD_HOSTS:
-        raise ValueError(f"Güvenilmeyen indirme adresi engellendi: {url}")
+        raise ValueError(t("dl.err_untrusted_url", url=url))
 
 
 def _parse_sha256_sums(text: str, filename: str) -> str | None:
@@ -162,17 +162,23 @@ class EngineInstallWorker(QThread):
         self._cancel_event.set()
 
     def run(self) -> None:
-        if self.engine_id == "ffmpeg":
-            ok, msg = self._install_ffmpeg()
-            self.finished_install.emit(ok, msg)
-        elif self.engine_id == "web_audio":
-            self._install_web_audio()
-        elif self.engine_id == "libreoffice":
-            self._install_libreoffice()
-        elif self.engine_id in ("tesseract", "ocr"):
-            self._install_tesseract()
-        else:
-            self.finished_install.emit(False, t("dl.err_unknown_engine", engine=self.engine_id))
+        try:
+            if self.engine_id == "ffmpeg":
+                ok, msg = self._install_ffmpeg()
+                self.finished_install.emit(ok, msg)
+            elif self.engine_id == "web_audio":
+                self._install_web_audio()
+            elif self.engine_id == "libreoffice":
+                self._install_libreoffice()
+            elif self.engine_id in ("tesseract", "ocr"):
+                self._install_tesseract()
+            else:
+                self.finished_install.emit(
+                    False, t("dl.err_unknown_engine", engine=self.engine_id)
+                )
+        except Exception as exc:
+            _log.exception("Engine install worker failed for %s", self.engine_id)
+            self.finished_install.emit(False, str(exc))
 
     def _install_web_audio(self) -> None:
         from altconvert.engines.ffmpeg_engine import find_ffmpeg_executable
@@ -437,21 +443,25 @@ def prompt_and_install_engine(
             dlg.setLabelText(text)
 
         def _on_done(ok: bool, msg: str) -> None:
-            global _install_active
-            with _install_lock:
-                _install_active = False
-            if worker in _active_install_workers:
-                _active_install_workers.remove(worker)
             dlg.close()
             if ok:
                 QMessageBox.information(parent, t("dl.title_done"), msg)
             else:
                 QMessageBox.warning(parent, t("dl.title_fail"), msg)
             on_complete(ok)
+
+        def _on_thread_finished() -> None:
+            global _install_active
+            with _install_lock:
+                _install_active = False
+            if worker in _active_install_workers:
+                _active_install_workers.remove(worker)
+            dlg.close()
             worker.deleteLater()
 
         worker.progress.connect(_on_prog)
         worker.finished_install.connect(_on_done)
+        worker.finished.connect(_on_thread_finished)
         worker.start()
     except Exception:
         with _install_lock:

@@ -39,14 +39,14 @@ Los paquetes de Windows no requieren Python. Disponibles en [Releases](https://g
 
 | Paquete | Notas |
 |---|---|
-| `AltConvert-v1.6.2-win64-setup.exe` | Instalador estándar (`--onedir`, inicio rápido, accesos directos, menú contextual opcional y desinstalación limpia) |
-| `AltConvert-v1.6.2-win64-portable.zip` | Descomprimir y ejecutar `AltConvert.exe` |
-| `AltConvert-v1.6.2-win64.exe` | Ejecutable único sin dependencias |
+| `AltConvert-v1.6.3-win64-setup.exe` | Instalador estándar (`--onedir`, inicio rápido, accesos directos, menú contextual opcional y desinstalación limpia) |
+| `AltConvert-v1.6.3-win64-portable.zip` | Descomprimir y ejecutar `AltConvert.exe` |
+| `AltConvert-v1.6.3-win64.exe` | Ejecutable único sin dependencias |
 
 Como el proyecto aún no cuenta con certificado comercial de firma de código, Windows SmartScreen puede mostrar un aviso la primera vez. Puedes comprobar el hash en `SHA256SUMS.txt` y pulsar **Más información -> Ejecutar de todas formas**:
 
 ```powershell
-Get-FileHash .\AltConvert-v1.6.2-win64-setup.exe -Algorithm SHA256
+Get-FileHash .\AltConvert-v1.6.3-win64-setup.exe -Algorithm SHA256
 ```
 
 ### Ejecutar desde el código fuente

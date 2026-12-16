@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import html
+import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 
 from altconvert.engines import BaseEngine, ConversionError
 
-_MAX_MD_PDF_PAGES = 500
+_MAX_MD_PDF_PAGES = 2000
 
 
 class _HtmlToTextParser(HTMLParser):
@@ -99,6 +100,12 @@ class MarkdownEngine(BaseEngine):
         }
 
     def convert(self, src: Path, dst: Path) -> None:
+        with tempfile.TemporaryDirectory(prefix=".altconvert_markdown_", dir=dst.parent) as tmp:
+            staged = Path(tmp) / f"output{dst.suffix}"
+            self._convert_to_path(src, staged)
+            staged.replace(dst)
+
+    def _convert_to_path(self, src: Path, dst: Path) -> None:
         try:
             import markdown
         except ImportError as exc:
@@ -154,12 +161,13 @@ class MarkdownEngine(BaseEngine):
                         pages += 1
                 finally:
                     writer.close()
+                    del writer
+                if more:
+                    raise ConversionError(f"Markdown PDF {_MAX_MD_PDF_PAGES} sayfa sınırını aştı.")
                 return
 
             raise ConversionError(f"Desteklenmeyen hedef format: {dst_ext}")
         except ConversionError:
-            dst.unlink(missing_ok=True)
             raise
         except Exception as exc:
-            dst.unlink(missing_ok=True)
             raise ConversionError(f"Markdown dönüştürülemedi ({src.name}): {exc}") from exc

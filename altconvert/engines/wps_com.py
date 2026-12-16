@@ -50,7 +50,7 @@ class WpsComEngine(BaseEngine):
         pairs: set[tuple[str, str]] = set()
         if self._writer_progid:
             for s in WORD_INPUTS:
-                for d in ("pdf", "docx", "odt", "rtf", "txt"):
+                for d in ("pdf", "docx", "odt", "rtf", "txt", "html"):
                     if s != d:
                         pairs.add((s, d))
         if self._et_progid:

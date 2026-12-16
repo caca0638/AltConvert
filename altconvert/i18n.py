@@ -5,10 +5,13 @@ from __future__ import annotations
 import ctypes
 import json
 import locale
+import logging
 import os
 import sys
 from pathlib import Path
 from typing import Any
+
+_log = logging.getLogger("altconvert.i18n")
 
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("tr", "en", "es")
 VALID_LANGUAGE_SETTINGS: tuple[str, ...] = ("auto", "tr", "en", "es")
@@ -70,8 +73,6 @@ def resolve_language(setting: str | None) -> str:
     code = (setting or "auto").strip().lower()
     if code in SUPPORTED_LANGUAGES:
         return code
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return "tr"
     return detect_system_language()
 
 
@@ -99,6 +100,7 @@ def t(key: str, /, default: str | None = None, **kwargs: Any) -> str:
     if kwargs:
         try:
             return text.format(**kwargs)
-        except Exception:
+        except Exception as exc:
+            _log.debug("Format error for i18n key %r: %s", key, exc)
             return text
     return text

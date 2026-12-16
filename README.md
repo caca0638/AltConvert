@@ -39,14 +39,14 @@ Prebuilt Windows binaries do not require Python. Download from the [Releases](ht
 
 | Package | Notes |
 |---|---|
-| `AltConvert-v1.6.2-win64-setup.exe` | Standard Windows installer (`--onedir`, fast startup, shortcuts, optional context menu, clean uninstall) |
-| `AltConvert-v1.6.2-win64-portable.zip` | Extract anywhere and run `AltConvert.exe` |
-| `AltConvert-v1.6.2-win64.exe` | Single-file standalone executable |
+| `AltConvert-v1.6.3-win64-setup.exe` | Standard Windows installer (`--onedir`, fast startup, shortcuts, optional context menu, clean uninstall) |
+| `AltConvert-v1.6.3-win64-portable.zip` | Extract anywhere and run `AltConvert.exe` |
+| `AltConvert-v1.6.3-win64.exe` | Single-file standalone executable |
 
 Because the binaries are not code-signed yet, Windows SmartScreen may show a warning on first run. You can verify the download against `SHA256SUMS.txt` before clicking **More info -> Run anyway**:
 
 ```powershell
-Get-FileHash .\AltConvert-v1.6.2-win64-setup.exe -Algorithm SHA256
+Get-FileHash .\AltConvert-v1.6.3-win64-setup.exe -Algorithm SHA256
 ```
 
 ### Running from source
