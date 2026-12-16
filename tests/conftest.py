@@ -1,8 +1,8 @@
-"""Central pytest configuration and fixtures for AltConvert test suite.
+"""Pytest configuration and shared fixtures for AltConvert.
 
-Configures headless PySide6 (QT_QPA_PLATFORM=offscreen), provides session-wide
-QApplication singleton, isolates LOCALAPPDATA, and supplies a synthetic data factory
-along with requirement-driven interface contract adapters for the 4-tier E2E test suite.
+Configures headless PySide6 (QT_QPA_PLATFORM=offscreen), provides a session
+QApplication instance, isolates LOCALAPPDATA/APPDATA per test, and provides
+test file generators and helpers.
 """
 
 from __future__ import annotations
@@ -180,9 +180,7 @@ def synthetic_files(tmp_path: Path) -> SyntheticFileFactory:
     return SyntheticFileFactory(tmp_path)
 
 
-# ==============================================================================
 # OPAQUE-BOX INTERFACE CONTRACT ADAPTERS & MOCKS
-# ==============================================================================
 
 
 class OcrEngineContract(BaseEngine):

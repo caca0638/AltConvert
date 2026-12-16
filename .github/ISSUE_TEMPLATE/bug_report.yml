@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue! You can copy an anonymized report directly from **Settings → About & Diagnostics → Copy Diagnostic Report**.
+        Thanks for reporting an issue! You can copy an anonymized report directly from **Settings -> About, Diagnostics & Backup -> Copy Diagnostic Report**.
   - type: textarea
     id: description
     attributes:
@@ -28,7 +28,7 @@ body:
     id: version
     attributes:
       label: AltConvert Version
-      placeholder: "e.g. 1.5.0"
+      placeholder: "e.g. 1.6.2"
     validations:
       required: true
   - type: textarea

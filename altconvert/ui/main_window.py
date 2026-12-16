@@ -538,7 +538,7 @@ class MainWindow(QMainWindow):
         elif idx == self.TAB_ENGINES:
             self.refresh_engine_cards()
 
-    # ------------------------------------------------------------------ Page 0: Convert
+    # Convert tab
     def _build_convert_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
@@ -1103,7 +1103,7 @@ class MainWindow(QMainWindow):
             return
         _reveal_in_explorer(self._last_output_path)
 
-    # ------------------------------------------------------------------ Page 1: History
+    # History tab
     def _build_history_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
@@ -1269,7 +1269,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._history_status_lbl.setText(t("history.err_open", err=exc))
 
-    # ------------------------------------------------------------------ Page 2: Settings
+    # Settings tab
     def _build_settings_page(self) -> QWidget:
         outer = QWidget(self)
         outer_lay = QVBoxLayout(outer)
@@ -1906,7 +1906,7 @@ class MainWindow(QMainWindow):
         self._settings_saved_lbl.setText(f"{t('settings.saved')}{suffix}")
         self.settings_changed.emit()
 
-    # ------------------------------------------------------------------ Page 3: Engines
+    # Engines tab
     def _build_engines_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)

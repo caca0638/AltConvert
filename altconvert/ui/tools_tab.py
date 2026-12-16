@@ -162,7 +162,7 @@ class ToolsHubWidget(QWidget):
             return True
         return False
 
-    # ------------------------------------------------------------------ Sub-tab 1: PDF Toolkit
+    # PDF Toolkit sub-tab
     def _build_pdf_tab(self) -> QWidget:
         holder = QWidget(self)
         lay = QVBoxLayout(holder)
@@ -429,7 +429,7 @@ class ToolsHubWidget(QWidget):
 
         self._run_async(_work)
 
-    # ------------------------------------------------------------------ Sub-tab 2: Image & Privacy
+    # Image & Privacy sub-tab
     def _build_image_tab(self) -> QWidget:
         holder = QWidget(self)
         lay = QVBoxLayout(holder)
@@ -602,7 +602,7 @@ class ToolsHubWidget(QWidget):
 
         self._run_async(_work)
 
-    # ------------------------------------------------------------------ Sub-tab 3: Custom Profiles
+    # Custom Profiles sub-tab
     def _build_pipelines_tab(self) -> QWidget:
         holder = QWidget(self)
         lay = QVBoxLayout(holder)
@@ -861,7 +861,7 @@ class ToolsHubWidget(QWidget):
             return
         self._run_pipeline_paths(profs[row], list(queued))
 
-    # ------------------------------------------------------------------ Sub-tab 4: Watch Folders
+    # Watch Folders sub-tab
     def _build_watch_tab(self) -> QWidget:
         holder = QWidget(self)
         lay = QVBoxLayout(holder)
@@ -1104,7 +1104,7 @@ class ToolsHubWidget(QWidget):
         if self._watch_service is not None:
             self._watch_service.reload_rules()
 
-    # ------------------------------------------------------------------ Shared async & lifecycle
+    # Shared async helpers and lifecycle
     def _set_async_buttons_enabled(self, enabled: bool) -> None:
         for btn in self._async_buttons:
             btn.setEnabled(enabled)

@@ -47,9 +47,7 @@ from tests.conftest import (
 pytestmark = [pytest.mark.e2e, pytest.mark.tier1]
 
 
-# ==============================================================================
 # FEATURE 1: OCR Engine (Image -> TXT)
-# ==============================================================================
 class TestF01_OcrEngineImageToTxt:
     def test_ocr_png_to_txt(self, synthetic_files: SyntheticFileFactory, tmp_path: Path):
         src = synthetic_files.image_with_text("AltConvert OCR 123", name="test1.png")
@@ -96,9 +94,7 @@ class TestF01_OcrEngineImageToTxt:
         assert ("pdf", "txt") in ocr.supported_conversions()
 
 
-# ==============================================================================
 # FEATURE 2: OCR Engine (Image/PDF -> Searchable PDF)
-# ==============================================================================
 class TestF02_OcrEngineSearchablePdf:
     def test_ocr_image_to_searchable_pdf(
         self, synthetic_files: SyntheticFileFactory, tmp_path: Path
@@ -161,9 +157,7 @@ class TestF02_OcrEngineSearchablePdf:
             ocr.convert_cancellable(src, dst, cancel_event=cancel_event)
 
 
-# ==============================================================================
 # FEATURE 3: Audio Format Transcoding
-# ==============================================================================
 class TestF03_AudioFormatTranscoding:
     def test_audio_formats_recognized_in_engine(self):
         engine = FFmpegEngine()
@@ -218,9 +212,7 @@ class TestF03_AudioFormatTranscoding:
                 engine.convert_cancellable(src, dst)
 
 
-# ==============================================================================
 # FEATURE 4: Video-to-Audio Extraction
-# ==============================================================================
 class TestF04_VideoToAudioExtraction:
     def test_video_to_audio_supported_pairs(self):
         engine = FFmpegEngine()
@@ -260,9 +252,7 @@ class TestF04_VideoToAudioExtraction:
                 engine.convert(tmp_path / "input.mp4", tmp_path / "output.mp3")
 
 
-# ==============================================================================
 # FEATURE 5: Audio Extraction Preset
-# ==============================================================================
 class TestF05_AudioExtractionPreset:
     def test_preset_detection_for_video_files(self, test_registry: EngineRegistry):
         video_files = [Path("sample.mp4")]
@@ -306,9 +296,7 @@ class TestF05_AudioExtractionPreset:
         assert worker.files == [src]
 
 
-# ==============================================================================
 # FEATURE 6: Engine Status & Downloader
-# ==============================================================================
 class TestF06_EngineStatusAndDownloader:
     def test_engine_status_ocr_detection(self):
         ocr = get_ocr_engine()
@@ -343,9 +331,7 @@ class TestF06_EngineStatusAndDownloader:
         assert results[0][0] is False
 
 
-# ==============================================================================
 # FEATURE 7: Scriptable CLI Interface
-# ==============================================================================
 class TestF07_ScriptableCliInterface:
     def test_cli_help_flag_returns_zero(self):
         cli = get_cli()
@@ -381,9 +367,7 @@ class TestF07_ScriptableCliInterface:
         assert code != 0
 
 
-# ==============================================================================
 # FEATURE 8: Windows Explorer Context Menu
-# ==============================================================================
 class TestF08_WindowsExplorerContextMenu:
     def test_shell_install_context_menu_hkcu(self, tmp_path: Path):
         shell = get_shell_integration()
@@ -416,9 +400,7 @@ class TestF08_WindowsExplorerContextMenu:
         assert "Classes" in shell.SUBKEY
 
 
-# ==============================================================================
 # FEATURE 9: Single-Instance File Forwarding IPC
-# ==============================================================================
 class TestF09_SingleInstanceFileForwardingIpc:
     def test_ipc_server_bind_and_listen(self, qapp: QApplication):
         ipc = get_ipc()
@@ -504,9 +486,7 @@ class TestF09_SingleInstanceFileForwardingIpc:
         server.close()
 
 
-# ==============================================================================
 # FEATURE 10: Settings Shell Toggle
-# ==============================================================================
 class TestF10_SettingsShellToggle:
     def test_settings_toggle_enables_context_menu(self, isolated_appdata: Path):
         config = AppConfig()
@@ -540,9 +520,7 @@ class TestF10_SettingsShellToggle:
             assert ok is False or isinstance(ok, bool)
 
 
-# ==============================================================================
 # FEATURE 11: Batch Conversion Queue
-# ==============================================================================
 class TestF11_BatchConversionQueue:
     def test_queue_table_populate_rows(self, qapp: QApplication, tmp_path: Path):
         table_cls = get_queue_table_cls()
@@ -605,9 +583,7 @@ class TestF11_BatchConversionQueue:
         assert "1 başarısız" in summary
 
 
-# ==============================================================================
 # FEATURE 12: Queue Worker Pause/Resume
-# ==============================================================================
 class TestF12_QueueWorkerPauseResume:
     def test_worker_pause_state_query(
         self, synthetic_files: SyntheticFileFactory, test_registry: EngineRegistry
@@ -675,9 +651,7 @@ class TestF12_QueueWorkerPauseResume:
         assert (tmp_path / "b2.webp").is_file()
 
 
-# ==============================================================================
 # FEATURE 13: Pre- & Post-Conversion Preview
-# ==============================================================================
 class TestF13_PreAndPostConversionPreview:
     def test_preview_loader_image_thumbnail_async(
         self, synthetic_files: SyntheticFileFactory, qapp: QApplication
@@ -731,9 +705,7 @@ class TestF13_PreAndPostConversionPreview:
             loader.run()
 
 
-# ==============================================================================
 # FEATURE 14: Window-Wide Drag & Drop
-# ==============================================================================
 class TestF14_WindowWideDragAndDrop:
     def test_drag_enter_accepts_file_urls(self, qapp: QApplication):
         widget = QWidget()
@@ -769,9 +741,7 @@ class TestF14_WindowWideDragAndDrop:
         assert len(valid) == 0
 
 
-# ==============================================================================
 # FEATURE 15: Visual Radial Menu Manager
-# ==============================================================================
 class TestF15_VisualRadialMenuManager:
     def test_radial_menu_dynamic_slice_counts(self, qapp: QApplication):
         for count in (4, 6, 8, 10, 12):
@@ -822,9 +792,7 @@ class TestF15_VisualRadialMenuManager:
         menu.hide()
 
 
-# ==============================================================================
 # FEATURE 16: Existing Engine & Feature Stability
-# ==============================================================================
 class TestF16_ExistingEngineStability:
     def test_regression_pillow_image_formats(
         self, synthetic_files: SyntheticFileFactory, tmp_path: Path
@@ -887,9 +855,7 @@ class TestF16_ExistingEngineStability:
             sm.stop()
 
 
-# ==============================================================================
 # FEATURE 17: Code Quality & Typing
-# ==============================================================================
 class TestF17_CodeQualityAndTyping:
     def test_ruff_linter_zero_errors(self):
         res = subprocess.run(["uv", "run", "ruff", "check", "."], capture_output=True, text=True)
@@ -919,9 +885,7 @@ class TestF17_CodeQualityAndTyping:
         assert data["project"]["name"] == "altconvert"
 
 
-# ==============================================================================
 # FEATURE 18: Test Suite & E2E Validation
-# ==============================================================================
 class TestF18_TestSuiteAndValidation:
     def test_baseline_36_tests_intact(self):
         baseline_files = [
@@ -930,8 +894,8 @@ class TestF18_TestSuiteAndValidation:
             "test_hotkey.py",
             "test_radial_menu.py",
             "test_registry_pillow.py",
-            "test_v02_features.py",
-            "test_v03_features.py",
+            "test_pdf_and_cli.py",
+            "test_ui_and_i18n.py",
             "test_worker_config.py",
         ]
         for f in baseline_files:
@@ -957,9 +921,7 @@ class TestF18_TestSuiteAndValidation:
         assert True
 
 
-# ==============================================================================
 # FEATURE 19: PyInstaller Executable & Shortcut
-# ==============================================================================
 class TestF19_PyInstallerExecutable:
     def test_spec_file_module_inclusion(self):
         spec = Path("AltConvert.spec")
