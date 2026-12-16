@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
 _log = get_logger("altconvert.crash")
 
-_USER_PATH_RE = re.compile(r"([A-Za-z]:\\Users\\)([^\\/\s\"']+)", re.IGNORECASE)
-_POSIX_HOME_RE = re.compile(r"(/(?:home|Users)/)([^/\s\"']+)")
+_USER_PATH_RE = re.compile(r"([A-Za-z]:\\Users\\)([^\\/\"'\r\n]+)", re.IGNORECASE)
+_POSIX_HOME_RE = re.compile(r"(/(?:home|Users)/)([^/\"'\r\n]+)")
 
 
 def anonymize_text(text: str) -> str:
@@ -32,9 +32,13 @@ def anonymize_text(text: str) -> str:
         return ""
     out = _USER_PATH_RE.sub(r"\1<USER>", text)
     out = _POSIX_HOME_RE.sub(r"\1<USER>", out)
-    username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
-    if username and len(username) >= 3:
-        out = out.replace(f"\\{username}\\", "\\<USER>\\")
+    username = (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip()
+    if username:
+        user_pat = re.compile(
+            r"([\\/])" + re.escape(username) + r"(?=[\\/]|$)",
+            re.IGNORECASE,
+        )
+        out = user_pat.sub(r"\1<USER>", out)
     return out
 
 
@@ -196,7 +200,7 @@ def _show_crash_dialog(report: str) -> None:
         from PySide6.QtWidgets import QApplication, QMessageBox
 
         app = QApplication.instance()
-        if app is None:
+        if not isinstance(app, QApplication):
             return
         box = QMessageBox()
         box.setIcon(QMessageBox.Icon.Critical)

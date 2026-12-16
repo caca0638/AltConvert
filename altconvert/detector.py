@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+from ctypes import wintypes
 from pathlib import Path
 
 EXPLORER_CLASSES = {"CabinetWClass", "ExploreWClass"}
@@ -42,7 +43,10 @@ def is_explorer_or_desktop_foreground() -> bool:
 def is_cloud_only_file(path: str) -> bool:
     """Return True for OneDrive/cloud placeholder files not locally hydrated."""
     try:
-        attrs = ctypes.windll.kernel32.GetFileAttributesW(path)
+        fn = ctypes.windll.kernel32.GetFileAttributesW
+        fn.argtypes = [wintypes.LPCWSTR]
+        fn.restype = wintypes.DWORD
+        attrs = int(fn(path))
         if attrs == INVALID_FILE_ATTRIBUTES:
             return False
         return bool(attrs & CLOUD_ONLY_MASK)
@@ -58,10 +62,11 @@ def filter_existing_files(paths: list[str]) -> list[Path]:
         if not raw:
             continue
         norm = os.path.normpath(raw)
-        if norm in seen or norm.lower().endswith(".lnk"):
+        key = os.path.normcase(norm)
+        if key in seen or key.endswith(".lnk"):
             continue
         if os.path.isfile(norm) and not is_cloud_only_file(norm):
-            seen.add(norm)
+            seen.add(key)
             result.append(Path(norm))
     return result
 
@@ -108,8 +113,16 @@ def get_selected_explorer_files() -> list[Path]:
             active_tab_hwnd = 0
             try:
                 user32 = ctypes.windll.user32
+                find_win = user32.FindWindowExW
+                find_win.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    wintypes.LPCWSTR,
+                    wintypes.LPCWSTR,
+                ]
+                find_win.restype = ctypes.c_void_p
                 active_tab_hwnd = int(
-                    user32.FindWindowExW(int(hwnd), 0, "ShellTabWindowClass", None) or 0
+                    find_win(ctypes.c_void_p(int(hwnd)), None, "ShellTabWindowClass", None) or 0
                 )
             except Exception:
                 active_tab_hwnd = 0

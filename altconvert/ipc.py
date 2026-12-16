@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-DEFAULT_SERVER_NAME = "AltConvert_SingleInstance_IPC"
+
+def _scoped_default_server_name() -> str:
+    user = (os.environ.get("USERNAME") or os.environ.get("USER") or "default").strip().lower()
+    uid = hashlib.sha256(user.encode("utf-8", errors="ignore")).hexdigest()[:10]
+    return f"AltConvert_SingleInstance_IPC_{uid}"
+
+
+DEFAULT_SERVER_NAME = _scoped_default_server_name()
 
 
 class SingleInstanceServer(QLocalServer):
@@ -54,7 +63,8 @@ class SingleInstanceServer(QLocalServer):
                     if isinstance(payload, dict):
                         action = str(payload.get("action", "open"))
                         files = [Path(p) for p in payload.get("files", []) if p]
-                        self.files_received.emit(files)
+                        if files or action != "activate":
+                            self.files_received.emit(files)
                         self.action_received.emit(action, files)
                         ok = True
                 except (UnicodeDecodeError, json.JSONDecodeError, TypeError):

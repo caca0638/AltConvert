@@ -57,15 +57,15 @@ Choose the option that fits your workflow (no Python installation required for p
 
 | Package | Best For | Notes |
 |---|---|---|
-| **Windows Installer (`AltConvert-v1.6.1-win64-setup.exe`)** | Everyday Windows users | Fast startup (`--onedir`), Start Menu & Desktop shortcuts, optional Explorer context menu & clean uninstall |
-| **Portable ZIP (`AltConvert-v1.6.1-win64-portable.zip`)** | USB / no-install setups | Unzip anywhere and launch `AltConvert.exe` immediately |
-| **Standalone EXE (`AltConvert-v1.6.1-win64.exe`)** | Single-file portability | Zero-dependency self-contained executable |
+| **Windows Installer (`AltConvert-v1.6.2-win64-setup.exe`)** | Everyday Windows users | Fast startup (`--onedir`), Start Menu & Desktop shortcuts, optional Explorer context menu & clean uninstall |
+| **Portable ZIP (`AltConvert-v1.6.2-win64-portable.zip`)** | USB / no-install setups | Unzip anywhere and launch `AltConvert.exe` immediately |
+| **Standalone EXE (`AltConvert-v1.6.2-win64.exe`)** | Single-file portability | Zero-dependency self-contained executable |
 
 Download binaries and verify integrity with `SHA256SUMS.txt` on the [**Releases**](https://github.com/caca0638/AltConvert/releases) page.
 
 > **Windows SmartScreen Note:** Because AltConvert is an independent open-source project without a paid commercial code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"* on first launch. You can verify the SHA-256 hash against `SHA256SUMS.txt` (or build from source), then click **More info → Run anyway**:
 > ```powershell
-> Get-FileHash .\AltConvert-v1.6.1-win64-setup.exe -Algorithm SHA256
+> Get-FileHash .\AltConvert-v1.6.2-win64-setup.exe -Algorithm SHA256
 > ```
 
 ### Run from Source (Developers)

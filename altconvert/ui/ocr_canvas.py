@@ -40,7 +40,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from altconvert.i18n import t
+from altconvert.i18n import get_language, t
+
+
+def _format_pct(pct: int) -> str:
+    return f"%{pct}" if get_language() == "tr" else f"{pct}%"
 
 
 def pil_to_qpixmap(img: Image.Image) -> QPixmap:
@@ -92,6 +96,7 @@ class _CanvasGraphicsView(QGraphicsView):
         self._select_origin_scene = QPointF()
         self._select_origin_view = QPoint()
         self._rubber_item: QGraphicsRectItem | None = None
+        self._rubber_badge_bg: QGraphicsRectItem | None = None
         self._rubber_badge: QGraphicsSimpleTextItem | None = None
 
         self._panning = False
@@ -280,7 +285,11 @@ class _CanvasGraphicsView(QGraphicsView):
         if self._rubber_item is not None:
             self._scene.removeItem(self._rubber_item)
             self._rubber_item = None
-        if self._rubber_badge is not None:
+        if self._rubber_badge_bg is not None:
+            self._scene.removeItem(self._rubber_badge_bg)
+            self._rubber_badge_bg = None
+            self._rubber_badge = None
+        elif self._rubber_badge is not None:
             self._scene.removeItem(self._rubber_badge)
             self._rubber_badge = None
 
@@ -294,18 +303,26 @@ class _CanvasGraphicsView(QGraphicsView):
             self._rubber_item.setZValue(30)
             self._scene.addItem(self._rubber_item)
 
-            badge = QGraphicsSimpleTextItem()
-            badge.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+            bg = QGraphicsRectItem()
+            bg.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+            bg.setPen(QPen(QColor("#38bdf8"), 1.0))
+            bg.setBrush(QBrush(QColor(15, 23, 42, 220)))
+            bg.setZValue(31)
+            self._scene.addItem(bg)
+            self._rubber_badge_bg = bg
+
+            badge = QGraphicsSimpleTextItem(bg)
             badge.setBrush(QBrush(QColor("#f8fafc")))
             badge.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-            badge.setZValue(31)
-            self._scene.addItem(badge)
+            badge.setPos(5, 2)
             self._rubber_badge = badge
 
         self._rubber_item.setRect(rect)
-        if self._rubber_badge is not None:
+        if self._rubber_badge is not None and self._rubber_badge_bg is not None:
             self._rubber_badge.setText(f"{round(rect.width())}×{round(rect.height())} px")
-            self._rubber_badge.setPos(rect.left(), max(0.0, rect.top()))
+            br = self._rubber_badge.boundingRect()
+            self._rubber_badge_bg.setRect(0, 0, br.width() + 10, br.height() + 4)
+            self._rubber_badge_bg.setPos(rect.left(), max(0.0, rect.top()))
 
     def _add_overlay_rect(
         self,
@@ -372,9 +389,12 @@ class _CanvasGraphicsView(QGraphicsView):
             )
 
         if self._processing_rect is not None:
+            reading_lbl = t("ocr.reading_region")
+            if reading_lbl == "ocr.reading_region":
+                reading_lbl = "Okunuyor..."
             self._add_overlay_rect(
                 self._processing_rect,
-                "Okunuyor...",
+                reading_lbl,
                 border=QColor("#38bdf8"),
                 fill=QColor(56, 189, 248, 45),
                 dashed=True,
@@ -586,7 +606,8 @@ class OcrImageCanvas(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("card", True)
-        self.setMinimumWidth(320)
+        self.setMinimumWidth(280)
+        self.setAcceptDrops(True)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
@@ -612,8 +633,8 @@ class OcrImageCanvas(QFrame):
         self._zoom_out_btn.clicked.connect(lambda: self.view.step_zoom(1.0 / 1.25))
         bar.addWidget(self._zoom_out_btn)
 
-        self._zoom_lbl = QLabel("%100", self)
-        self._zoom_lbl.setMinimumWidth(34)
+        self._zoom_lbl = QLabel(_format_pct(100), self)
+        self._zoom_lbl.setMinimumWidth(38)
         self._zoom_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._zoom_lbl.setProperty("muted", "true")
         bar.addWidget(self._zoom_lbl)
@@ -630,7 +651,7 @@ class OcrImageCanvas(QFrame):
         self._fit_btn.clicked.connect(lambda: self.view.fit_to_view())
         bar.addWidget(self._fit_btn)
 
-        self._actual_btn = QPushButton("%100", self)
+        self._actual_btn = QPushButton(_format_pct(100), self)
         self._actual_btn.setStyleSheet(_compact_btn_css)
         self._actual_btn.clicked.connect(lambda: self.view.set_zoom(1.0))
         bar.addWidget(self._actual_btn)
@@ -689,9 +710,23 @@ class OcrImageCanvas(QFrame):
         self._src_lbl.setProperty("muted", "true")
         self._src_lbl.setStyleSheet("font-size: 11px;")
         lay.addWidget(self._src_lbl)
+        self.set_controls_enabled(False)
+
+    def set_controls_enabled(self, has_image: bool) -> None:
+        for btn in (
+            self._zoom_out_btn,
+            self._zoom_in_btn,
+            self._fit_btn,
+            self._actual_btn,
+            self._rot_left_btn,
+            self._rot_right_btn,
+            self._clear_marks_btn,
+        ):
+            btn.setEnabled(has_image)
+        self.show_preprocessed_check.setEnabled(has_image)
 
     def _on_zoom_changed(self, zoom: float) -> None:
-        self._zoom_lbl.setText(f"%{max(1, round(zoom * 100))}")
+        self._zoom_lbl.setText(_format_pct(max(1, round(zoom * 100))))
 
     def set_preview(
         self,
@@ -709,6 +744,7 @@ class OcrImageCanvas(QFrame):
             clear_marks=clear_marks,
         )
         self._src_lbl.setText(caption)
+        self.set_controls_enabled(self.view.has_image())
 
     def set_pdf_page_info(self, page_index: int, total_pages: int) -> None:
         if total_pages <= 0:
@@ -746,6 +782,8 @@ class OcrImageCanvas(QFrame):
         self._rot_left_btn.setToolTip(t("ocr.tip_rot_left"))
         self._rot_right_btn.setToolTip(t("ocr.tip_rot_right"))
         self._fit_btn.setText(t("ocr.fit"))
+        self._actual_btn.setText(_format_pct(100))
+        self._on_zoom_changed(self.view.current_zoom() if self.view.has_image() else 1.0)
         self.show_preprocessed_check.setText(t("ocr.show_pre"))
         self._clear_marks_btn.setText(t("ocr.clear_marks"))
         self._clear_marks_btn.setToolTip(t("ocr.tip_clear_marks"))

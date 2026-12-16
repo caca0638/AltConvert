@@ -56,13 +56,13 @@ Hazır Windows paketleri Python kurulumu gerektirmez — her Windows 10/11 bilgi
 
 | Paket | Kimler İçin | Özellikler |
 |---|---|---|
-| **Windows Kurulum (`AltConvert-v1.6.1-win64-setup.exe`)** | Günlük kullanıcılar | Hızlı açılış (`--onedir`), Başlat Menüsü & Masaüstü kısayolu, opsiyonel sağ tık menüsü ve temiz kaldırma |
-| **Taşınabilir ZIP (`AltConvert-v1.6.1-win64-portable.zip`)** | Kurulumsuz / USB kullanım | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
-| **Tek Dosya EXE (`AltConvert-v1.6.1-win64.exe`)** | Tek dosya taşınabilirlik | Bağımsız tek çalıştırılabilir dosya |
+| **Windows Kurulum (`AltConvert-v1.6.2-win64-setup.exe`)** | Günlük kullanıcılar | Hızlı açılış (`--onedir`), Başlat Menüsü & Masaüstü kısayolu, opsiyonel sağ tık menüsü ve temiz kaldırma |
+| **Taşınabilir ZIP (`AltConvert-v1.6.2-win64-portable.zip`)** | Kurulumsuz / USB kullanım | Klasöre çıkarıp doğrudan `AltConvert.exe` çalıştırın |
+| **Tek Dosya EXE (`AltConvert-v1.6.2-win64.exe`)** | Tek dosya taşınabilirlik | Bağımsız tek çalıştırılabilir dosya |
 
 > **Windows SmartScreen Notu:** AltConvert bağımsız bir açık kaynak projedir; ticari kod imzalama sertifikası henüz bulunmadığı için ilk çalıştırmada *"Windows bilgisayarınızı korudu"* uyarısı çıkabilir. İndirdiğiniz dosyanın SHA-256 özetini `SHA256SUMS.txt` ile doğruladıktan sonra **Ek bilgi → Yine de çalıştır** seçebilirsiniz:
 > ```powershell
-> Get-FileHash .\AltConvert-v1.6.1-win64-setup.exe -Algorithm SHA256
+> Get-FileHash .\AltConvert-v1.6.2-win64-setup.exe -Algorithm SHA256
 > ```
 
 ### Kaynaktan Çalıştırma (Geliştiriciler)

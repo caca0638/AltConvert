@@ -125,6 +125,10 @@ class FFmpegEngine(BaseEngine):
                     extra = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", crf]
                 elif dst_ext in {"mp4", "mkv", "mov"}:
                     extra = [
+                        "-vf",
+                        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                        "-pix_fmt",
+                        "yuv420p",
                         "-c:v",
                         "libx264",
                         "-crf",
@@ -296,7 +300,10 @@ class FFmpegEngine(BaseEngine):
                     pct = max(0, min(99, int((current_us / duration_us[0]) * 100)))
                     if pct != last_pct:
                         last_pct = pct
-                        progress_callback(pct)
+                        try:
+                            progress_callback(pct)
+                        except Exception:
+                            pass
 
         err_thread = threading.Thread(target=_read_stderr, daemon=True)
         out_thread = threading.Thread(target=_read_stdout, daemon=True)
@@ -329,7 +336,10 @@ class FFmpegEngine(BaseEngine):
             err_thread.join(timeout=2.0)
             out_thread.join(timeout=2.0)
             if progress_callback is not None and proc.returncode == 0:
-                progress_callback(100)
+                try:
+                    progress_callback(100)
+                except Exception:
+                    pass
 
             if proc.returncode != 0 or not dst.is_file():
                 try:
@@ -349,3 +359,10 @@ class FFmpegEngine(BaseEngine):
             except OSError:
                 pass
             raise ConversionError(f"FFmpeg hatası ({src.name}): {exc}") from exc
+        finally:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass

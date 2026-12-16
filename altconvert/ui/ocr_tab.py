@@ -48,11 +48,21 @@ from altconvert.engines.ocr_providers import (
 from altconvert.i18n import t
 from altconvert.ui.ocr_canvas import OcrImageCanvas, pil_to_qpixmap
 from altconvert.ui.screen_ocr import qimage_to_pil
+from altconvert.ui.theme import (
+    apply_windows_titlebar_theme,
+    build_app_palette,
+    build_app_stylesheet,
+)
 
 OCR_PICK_FILTER = (
     "Görsel ve PDF Dosyaları (*.png *.jpg *.jpeg *.webp *.bmp "
     "*.tiff *.heic *.avif *.gif *.jfif *.pdf);;Tüm Dosyalar (*)"
 )
+
+
+def _ocr_pick_filter() -> str:
+    val = t("ocr.dialog_filter_media")
+    return OCR_PICK_FILTER if val == "ocr.dialog_filter_media" else val
 
 
 def _rotate_pil(img: Image.Image, degrees_cw: int) -> Image.Image:
@@ -191,7 +201,8 @@ class OcrCleanupWorker(QThread):
             models = list_ollama_models(self._base_url)
             chosen = pick_best_ollama_text_model(models, preferred=self._model)
             if not chosen:
-                self.error_ready.emit("Yerel Ollama servisinde metin düzenleme modeli bulunamadı.")
+                if not self._cancel_event.is_set():
+                    self.error_ready.emit(t("ocr.err_no_text_model"))
                 return
             refined = run_ollama_turkish_cleanup(
                 self._raw_text,
@@ -250,15 +261,21 @@ class OllamaPullWorker(QThread):
 
     def run(self) -> None:
         try:
+            def _emit_progress(msg: str) -> None:
+                if not self._cancel_event.is_set():
+                    self.progress_text.emit(msg)
+
             pull_ollama_model(
                 self._model,
                 base_url=self._base_url,
-                progress_callback=self.progress_text.emit,
+                progress_callback=_emit_progress,
                 cancel_event=self._cancel_event,
             )
-            self.pull_finished.emit(True, f"{self._model} başarıyla indirildi ve hazır.")
+            if not self._cancel_event.is_set():
+                self.pull_finished.emit(True, t("ocr.ollama_pull_ok", model=self._model))
         except Exception as exc:
-            self.pull_finished.emit(False, str(exc))
+            if not self._cancel_event.is_set():
+                self.pull_finished.emit(False, str(exc))
 
 
 class SearchablePdfWorker(QThread):
@@ -336,7 +353,7 @@ class SearchablePdfWorker(QThread):
                         progress_callback=self.progress_changed.emit,
                     )
                 else:
-                    raise RuntimeError("Aranabilir PDF için geçerli bir kaynak bulunamadı.")
+                    raise RuntimeError(t("ocr.err_no_pdf_source"))
             if not self._cancel_event.is_set():
                 self.finished_pdf.emit(True, self._dst_path.name)
         except Exception as exc:
@@ -390,14 +407,9 @@ class OcrStudioWidget(QWidget):
 
         self._lang_combo = QComboBox(self)
         self._lang_combo.addItem(t("ocr.lang_auto"), "auto")
-        self._lang_combo.setMinimumWidth(155)
+        self._lang_combo.setMinimumWidth(195)
         self._lang_combo.currentIndexChanged.connect(self._on_options_changed)
         top.addWidget(self._lang_combo)
-
-        self._contrast_check = QCheckBox(t("ocr.enhance"), self)
-        self._contrast_check.setChecked(self._config.ocr_enhance_contrast)
-        self._contrast_check.stateChanged.connect(self._on_options_changed)
-        top.addWidget(self._contrast_check)
 
         self._adv_toggle_btn = QPushButton(t("ocr.options_open"), self)
         self._adv_toggle_btn.setStyleSheet("QPushButton { padding: 4px 8px; font-size: 12px; }")
@@ -497,6 +509,11 @@ class OcrStudioWidget(QWidget):
         self._append_mode_check = QCheckBox(t("ocr.append"), self)
         self._append_mode_check.setChecked(True)
         sel_actions.addWidget(self._append_mode_check)
+
+        self._contrast_check = QCheckBox(t("ocr.enhance"), self)
+        self._contrast_check.setChecked(self._config.ocr_enhance_contrast)
+        self._contrast_check.stateChanged.connect(self._on_options_changed)
+        sel_actions.addWidget(self._contrast_check)
         sel_actions.addStretch(1)
 
         self._cancel_ocr_btn = QPushButton(t("ocr.cancel"), self)
@@ -524,7 +541,7 @@ class OcrStudioWidget(QWidget):
 
         right = QFrame(self)
         right.setProperty("card", True)
-        right.setMinimumWidth(325)
+        right.setMinimumWidth(285)
         r_lay = QVBoxLayout(right)
         r_lay.setContentsMargins(12, 12, 12, 12)
         r_lay.setSpacing(8)
@@ -603,6 +620,7 @@ class OcrStudioWidget(QWidget):
         self._paste_shortcut = QShortcut(QKeySequence("Ctrl+V"), self)
         self._paste_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._paste_shortcut.activated.connect(self._on_paste_shortcut)
+        self._update_empty_state_buttons()
 
         QTimer.singleShot(50, self.refresh_languages)
         QTimer.singleShot(120, self.refresh_ollama_status)
@@ -765,7 +783,7 @@ class OcrStudioWidget(QWidget):
             return
         self._pull_model_btn.setEnabled(False)
         self._cancel_ocr_btn.setVisible(True)
-        self._ollama_badge.setText("Yerel model indiriliyor...")
+        self._ollama_badge.setText(t("ocr.ollama_pulling"))
         worker = OllamaPullWorker(
             self._config.ollama_vision_model,
             base_url=self._config.ollama_base_url,
@@ -944,7 +962,7 @@ class OcrStudioWidget(QWidget):
 
     def _pick_image_dialog(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
-            self, t("ocr.dialog_pick"), filter=OCR_PICK_FILTER
+            self, t("ocr.dialog_pick"), filter=_ocr_pick_filter()
         )
         if path_str:
             self.load_file(Path(path_str))
@@ -953,7 +971,9 @@ class OcrStudioWidget(QWidget):
         if not src.is_file():
             return
         self._stop_worker()
-        self._restore_action_buttons()
+        self._raw_ocr_text = None
+        self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         self._current_file = src
         self._current_pil = None
         self._rotation_deg = 0
@@ -968,18 +988,27 @@ class OcrStudioWidget(QWidget):
                 self._pdf_page_count = total
                 self._preview_box.set_pdf_page_info(0, total)
             except Exception as exc:
+                self._current_file = None
                 self._base_pil = None
                 self._preview_box.set_pdf_page_info(0, 0)
                 self._preview_box.set_preview(None, caption=t("ocr.msg_pdf_err", err=exc))
+                self._restore_action_buttons()
                 self._status_lbl.setText(t("ocr.msg_pdf_open_err", err=exc))
                 return
         else:
             try:
                 self._base_pil = load_rgb_with_exif(src)
-            except Exception:
+            except Exception as exc:
+                self._current_file = None
                 self._base_pil = None
+                self._preview_box.set_pdf_page_info(0, 0)
+                self._preview_box.set_preview(None, caption=t("ocr.msg_img_open_err", err=exc))
+                self._restore_action_buttons()
+                self._status_lbl.setText(t("ocr.msg_img_open_err", err=exc))
+                return
             self._preview_box.set_pdf_page_info(0, 0)
 
+        self._restore_action_buttons()
         self._update_preview_pixmap(reset_fit=True, clear_marks=True)
         self._status_lbl.setText(t("ocr.msg_file_opened", name=src.name))
         if auto_extract:
@@ -992,7 +1021,9 @@ class OcrStudioWidget(QWidget):
         auto_extract: bool = False,
     ) -> None:
         self._stop_worker()
-        self._restore_action_buttons()
+        self._raw_ocr_text = None
+        self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         self._current_file = None
         self._base_pil = pil_img.convert("RGB")
         self._current_pil = self._base_pil
@@ -1002,6 +1033,7 @@ class OcrStudioWidget(QWidget):
         eff_label = label or t("ocr.clip_label")
         self._current_caption = eff_label
         self._preview_box.set_pdf_page_info(0, 0)
+        self._restore_action_buttons()
         self._update_preview_pixmap(reset_fit=True, clear_marks=True)
         self._status_lbl.setText(t("ocr.msg_img_opened", label=eff_label))
         if auto_extract:
@@ -1086,6 +1118,7 @@ class OcrStudioWidget(QWidget):
         self._cancel_ocr_btn.setVisible(True)
         self._raw_ocr_text = None
         self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         total = len(regions)
         self._status_lbl.setText(
             t("ocr.msg_region_running")
@@ -1126,7 +1159,7 @@ class OcrStudioWidget(QWidget):
         self._batch_extracted_any = True
         if isinstance(rect_obj, QRect):
             self._preview_box.mark_region_completed(rect_obj)
-        if self._replace_next_result or not self._append_mode_check.isChecked():
+        if self._replace_next_result:
             self._replace_next_result = False
             self._text_edit.setPlainText(cleaned)
             return
@@ -1161,6 +1194,7 @@ class OcrStudioWidget(QWidget):
         self._cancel_ocr_btn.setVisible(True)
         self._raw_ocr_text = None
         self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         self._status_lbl.setText(t("ocr.msg_full_running"))
 
         opts = self._current_ocr_options()
@@ -1308,6 +1342,9 @@ class OcrStudioWidget(QWidget):
 
         dlg = QDialog(self)
         dlg.setWindowTitle(f"AI {t('ocr.diff')}")
+        dlg.setPalette(build_app_palette(self._config.theme))
+        dlg.setStyleSheet(build_app_stylesheet(self._config.theme))
+        apply_windows_titlebar_theme(int(dlg.winId()), self._config.theme)
         dlg.resize(620, 440)
         lay = QVBoxLayout(dlg)
         browser = QTextBrowser(dlg)
@@ -1330,6 +1367,7 @@ class OcrStudioWidget(QWidget):
         """Display externally triggered OCR results (e.g., Screen Capture or Radial Menu)."""
         self._raw_ocr_text = None
         self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         if src_path is not None and src_path.is_file():
             self.load_file(src_path, auto_extract=False)
             if label:
@@ -1348,6 +1386,26 @@ class OcrStudioWidget(QWidget):
         txt = self._text_edit.toPlainText()
         lines = len(txt.splitlines()) if txt else 0
         self._stats_lbl.setText(t("ocr.stats_fmt", lines=lines, chars=len(txt)))
+        self._update_empty_state_buttons()
+
+    def _has_source(self) -> bool:
+        return (
+            self._current_file is not None
+            or self._base_pil is not None
+            or self._current_pil is not None
+        )
+
+    def _update_empty_state_buttons(self) -> None:
+        has_src = self._has_source()
+        has_txt = bool(self._text_edit.toPlainText().strip())
+        ocr_busy = self._worker is not None and self._worker.isRunning()
+        pdf_busy = self._pdf_worker is not None and self._pdf_worker.isRunning()
+        ai_busy = self._cleanup_worker is not None and self._cleanup_worker.isRunning()
+        self._extract_btn.setEnabled(has_src and not ocr_busy)
+        self._save_pdf_btn.setEnabled(has_src and not pdf_busy)
+        self._copy_btn.setEnabled(has_txt)
+        self._save_txt_btn.setEnabled(has_txt)
+        self._ai_cleanup_btn.setEnabled(has_txt and not ai_busy)
 
     def _copy_text_to_clipboard(self) -> None:
         txt = self._text_edit.toPlainText()
@@ -1367,7 +1425,7 @@ class OcrStudioWidget(QWidget):
         suggested = (
             str(self._current_file.with_suffix(".txt"))
             if self._current_file is not None
-            else "ocr_metin.txt"
+            else t("ocr.default_txt_name")
         )
         out_str, _ = QFileDialog.getSaveFileName(
             self, t("ocr.dialog_save_txt"), suggested, t("ocr.dialog_filter_txt")
@@ -1387,7 +1445,7 @@ class OcrStudioWidget(QWidget):
         suggested = (
             str(self._current_file.with_name(f"{self._current_file.stem}_ocr.pdf"))
             if self._current_file is not None
-            else "ocr_aranabilir.pdf"
+            else t("ocr.default_pdf_name")
         )
         out_str, _ = QFileDialog.getSaveFileName(
             self, t("ocr.dialog_save_pdf"), suggested, t("dialog.filter_pdf")
@@ -1417,7 +1475,7 @@ class OcrStudioWidget(QWidget):
         self._status_lbl.setText(t("ocr.msg_spdf_pct", pct=pct))
 
     def _on_pdf_finished(self, ok: bool, msg: str) -> None:
-        self._save_pdf_btn.setEnabled(True)
+        self._save_pdf_btn.setEnabled(self._has_source())
         self._sync_cancel_button(exclude=self._pdf_worker)
         if ok:
             self._status_lbl.setText(t("ocr.msg_spdf_saved", name=msg))
@@ -1425,11 +1483,15 @@ class OcrStudioWidget(QWidget):
             self._status_lbl.setText(t("ocr.msg_pdf_err", err=msg))
 
     def _restore_action_buttons(self) -> None:
-        self._extract_btn.setEnabled(True)
+        has_src = self._has_source()
+        has_txt = bool(self._text_edit.toPlainText().strip())
+        self._extract_btn.setEnabled(has_src)
         count = len(self._preview_box.queued_regions())
-        self._extract_regions_btn.setEnabled(count > 0)
-        self._ai_cleanup_btn.setEnabled(True)
-        self._save_pdf_btn.setEnabled(True)
+        self._extract_regions_btn.setEnabled(has_src and count > 0)
+        self._ai_cleanup_btn.setEnabled(has_txt)
+        self._save_pdf_btn.setEnabled(has_src)
+        self._copy_btn.setEnabled(has_txt)
+        self._save_txt_btn.setEnabled(has_txt)
         self._pull_model_btn.setEnabled(True)
         self._sync_cancel_button()
 
@@ -1463,6 +1525,7 @@ class OcrStudioWidget(QWidget):
         self._current_caption = ""
         self._raw_ocr_text = None
         self._revert_raw_btn.setVisible(False)
+        self._diff_btn.setVisible(False)
         self._diff_btn.setVisible(False)
         self._preview_box.set_pdf_page_info(0, 0)
         self._preview_box.set_preview(None, "")

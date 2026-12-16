@@ -35,6 +35,7 @@ PILLOW_FORMATS = {
 }
 
 _HEIF_REGISTERED = False
+_QT_SVG_APP: object | None = None
 
 
 def _ensure_heif_registered() -> None:
@@ -59,9 +60,10 @@ def _render_svg_to_pil(src: Path):
     from PySide6.QtGui import QGuiApplication, QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer
 
+    global _QT_SVG_APP
     if QGuiApplication.instance() is None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        QGuiApplication([])
+        _QT_SVG_APP = QGuiApplication([])
 
     renderer = QSvgRenderer(str(src))
     if not renderer.isValid():

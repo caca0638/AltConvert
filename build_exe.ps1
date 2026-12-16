@@ -9,7 +9,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 $Version = (uv run python -c "import altconvert; print(altconvert.__version__)").Trim()
-if (-not $Version) { $Version = "1.6.1" }
+if (-not $Version) { $Version = "1.6.2" }
 
 $running = Get-Process -Name "AltConvert" -ErrorAction SilentlyContinue
 if ($running) {
@@ -81,7 +81,7 @@ if ($Mode -in @("installer", "all")) {
         }
     }
     if ($Iscc) {
-        & $Iscc (Join-Path $Root "packaging\AltConvert.iss")
+        & $Iscc "/DMyAppVersion=$Version" (Join-Path $Root "packaging\AltConvert.iss")
         if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
         }

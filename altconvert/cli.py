@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import ctypes
 import json
+import msvcrt
 import os
 import sys
 import tempfile
+from ctypes import wintypes
 from pathlib import Path
 
 from altconvert import __app_name__, __author__, __license__, __version__
@@ -30,7 +32,13 @@ from altconvert.shell_integration import (
     is_context_menu_installed,
     uninstall_context_menu,
 )
-from altconvert.worker import unique_output_path
+from altconvert.worker import _release_reserved_path, unique_output_path
+
+_STD_OUTPUT_HANDLE = -11 & 0xFFFFFFFF
+_STD_ERROR_HANDLE = -12 & 0xFFFFFFFF
+_FILE_TYPE_DISK = 0x0001
+_FILE_TYPE_PIPE = 0x0003
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 
 def _ensure_utf8_streams() -> None:
@@ -43,12 +51,44 @@ def _ensure_utf8_streams() -> None:
                 pass
 
 
+def _bind_redirected_std_handle(std_handle_id: int) -> object | None:
+    """Bind a redirected pipe/file Win32 standard handle to a UTF-8 Python text stream."""
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+        kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+        kernel32.GetFileType.restype = wintypes.DWORD
+        handle = kernel32.GetStdHandle(std_handle_id)
+        if not handle or handle == _INVALID_HANDLE_VALUE:
+            return None
+        ftype = kernel32.GetFileType(handle)
+        if ftype in (_FILE_TYPE_PIPE, _FILE_TYPE_DISK):
+            fd = msvcrt.open_osfhandle(int(handle), os.O_WRONLY)
+            return open(fd, "w", encoding="utf-8", errors="replace", closefd=False)
+    except Exception:
+        return None
+    return None
+
+
 def _attach_console() -> bool:
-    """Attach to parent console and bind UTF-8 stdout/stderr when running from --windowed builds."""
+    """Attach to parent console or redirected pipe/file for --windowed CLI builds."""
     attached = False
     try:
-        kernel32 = ctypes.windll.kernel32
-        attached = bool(kernel32.AttachConsole(-1))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+        kernel32.AttachConsole.restype = wintypes.BOOL
+
+        if sys.stdout is None:
+            redirected_out = _bind_redirected_std_handle(_STD_OUTPUT_HANDLE)
+            if redirected_out is not None:
+                sys.stdout = redirected_out
+        if sys.stderr is None:
+            redirected_err = _bind_redirected_std_handle(_STD_ERROR_HANDLE)
+            if redirected_err is not None:
+                sys.stderr = redirected_err
+
+        attached = bool(kernel32.AttachConsole(0xFFFFFFFF))
         if attached:
             try:
                 kernel32.SetConsoleOutputCP(65001)
@@ -63,6 +103,27 @@ def _attach_console() -> bool:
         attached = False
     _ensure_utf8_streams()
     return attached
+
+
+def _sync_cli_ocr_registry(registry, cfg: AppConfig) -> None:
+    """Apply saved OCR provider/language settings to registry before availability checks."""
+    ocr_eng = registry.get_engine("ocr")
+    if isinstance(ocr_eng, OcrEngine):
+        ocr_eng.language = cfg.ocr_language
+        ocr_eng.enhance_contrast = cfg.ocr_enhance_contrast
+        ocr_eng.provider = cfg.ocr_provider
+        ocr_eng.preprocess_mode = cfg.ocr_preprocess_mode
+        ocr_eng.ollama_base_url = cfg.ollama_base_url
+        ocr_eng.ollama_vision_model = cfg.ollama_vision_model
+        registry.refresh()
+
+
+def _is_explicit_cli_url(arg: str) -> bool:
+    """Require explicit web scheme or www. prefix so missing files aren't misread as URLs."""
+    low = (arg or "").strip().lower()
+    if not low.startswith(("http://", "https://", "www.")):
+        return False
+    return is_web_url(arg)
 
 
 def _configure_ocr(eng: OcrEngine, cfg: AppConfig) -> OcrEngine:
@@ -129,6 +190,7 @@ def run_cli(args: list[str]) -> int:
         as_json = "--json" in args[1:]
         cfg = AppConfig.load()
         registry = create_default_registry()
+        _sync_cli_ocr_registry(registry, cfg)
         if as_json:
             print(json.dumps(collect_diagnostics(cfg, registry), indent=2, ensure_ascii=False))
         else:
@@ -136,7 +198,9 @@ def run_cli(args: list[str]) -> int:
         return 0
 
     if cmd == "engines":
+        cfg = AppConfig.load()
         registry = create_default_registry()
+        _sync_cli_ocr_registry(registry, cfg)
         for eng in registry.all_engines():
             state = "Hazır" if registry.is_available(eng.id) else "Kurulu değil"
             print(f"{eng.id:12s} | {eng.display_name:24s} | {state}")
@@ -222,7 +286,7 @@ def run_cli(args: list[str]) -> int:
             elif arg.startswith("-"):
                 print(f"Bilinmeyen bayrak: {arg}", file=sys.stderr)
                 return 2
-            elif is_web_url(arg) and not Path(arg).exists():
+            elif _is_explicit_cli_url(arg) and not Path(arg).exists():
                 input_urls.append(normalize_web_url(arg))
                 idx += 1
             else:
@@ -256,6 +320,7 @@ def run_cli(args: list[str]) -> int:
         eff_quality = quality_override if quality_override is not None else cfg.image_quality
         eff_bitrate = bitrate_override if bitrate_override is not None else cfg.audio_bitrate
         registry = create_default_registry()
+        _sync_cli_ocr_registry(registry, cfg)
         had_failure = False
         results_log: list[dict[str, object]] = []
 
@@ -263,9 +328,22 @@ def run_cli(args: list[str]) -> int:
             dst_dir = output_dir if output_dir is not None else input_files[0].parent
             dst_dir.mkdir(parents=True, exist_ok=True)
             anchor = dst_dir / "birlestirilmis.pdf"
+            reserved_merge = not overwrite
             dst = anchor if overwrite else unique_output_path(anchor, "pdf", output_dir=dst_dir)
+            input_resolved = {p.resolve() for p in input_files}
+            collides_input = dst.resolve() in input_resolved
+            work_dst = dst
+            if collides_input:
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=".birlestirilmis_", suffix=".pdf", dir=str(dst_dir)
+                )
+                os.close(fd)
+                work_dst = Path(tmp_name)
+                work_dst.unlink(missing_ok=True)
             try:
-                merge_files_to_pdf(input_files, dst)
+                merge_files_to_pdf(input_files, work_dst)
+                if collides_input:
+                    os.replace(work_dst, dst)
                 results_log.append(
                     {
                         "ok": True,
@@ -277,10 +355,15 @@ def run_cli(args: list[str]) -> int:
                 if not as_json:
                     print(f"OK: {len(input_files)} files -> {dst}")
             except Exception as exc:
+                if collides_input:
+                    work_dst.unlink(missing_ok=True)
                 results_log.append({"ok": False, "action": "merge", "error": str(exc)})
                 if not as_json:
                     print(f"Hata (merge): {exc}", file=sys.stderr)
                 had_failure = True
+            finally:
+                if reserved_merge:
+                    _release_reserved_path(dst)
             if as_json:
                 print(
                     json.dumps(
@@ -331,6 +414,9 @@ def run_cli(args: list[str]) -> int:
                 if not as_json:
                     print(f"Beklenmeyen hata ({url}): {exc}", file=sys.stderr)
                 had_failure = True
+            finally:
+                if not overwrite:
+                    _release_reserved_path(dst)
 
         for src in input_files:
             src_ext = src.suffix.lower().lstrip(".")
@@ -371,6 +457,13 @@ def run_cli(args: list[str]) -> int:
                 if isinstance(engine, PillowEngine):
                     engine.convert(src, work_dst, quality=eff_quality)
                 elif isinstance(engine, FFmpegEngine):
+                    engine.convert_cancellable(
+                        src,
+                        work_dst,
+                        audio_bitrate=eff_bitrate,
+                        video_quality_preset=cfg.video_quality_preset,
+                    )
+                elif isinstance(engine, WebAudioEngine):
                     engine.convert_cancellable(src, work_dst, audio_bitrate=eff_bitrate)
                 else:
                     engine.convert(src, work_dst)
@@ -412,6 +505,9 @@ def run_cli(args: list[str]) -> int:
                 if not as_json:
                     print(f"Beklenmeyen hata ({src.name}): {exc}", file=sys.stderr)
                 had_failure = True
+            finally:
+                if not overwrite:
+                    _release_reserved_path(dst)
         if as_json:
             print(
                 json.dumps(
@@ -538,24 +634,61 @@ def _run_image_tools_cli(args: list[str]) -> int:
         if a == "--strip-metadata":
             strip_meta = True
             i += 1
-        elif a == "--max-width" and i + 1 < len(args):
-            max_w = int(args[i + 1])
+        elif a == "--max-width":
+            if i + 1 >= len(args):
+                print("Hata: --max-width değeri eksik.", file=sys.stderr)
+                return 2
+            try:
+                max_w = max(0, int(args[i + 1]))
+            except ValueError:
+                print("Hata: --max-width geçerli bir tam sayı olmalı.", file=sys.stderr)
+                return 2
             i += 2
-        elif a == "--max-height" and i + 1 < len(args):
-            max_h = int(args[i + 1])
+        elif a == "--max-height":
+            if i + 1 >= len(args):
+                print("Hata: --max-height değeri eksik.", file=sys.stderr)
+                return 2
+            try:
+                max_h = max(0, int(args[i + 1]))
+            except ValueError:
+                print("Hata: --max-height geçerli bir tam sayı olmalı.", file=sys.stderr)
+                return 2
             i += 2
-        elif a == "--scale" and i + 1 < len(args):
-            scale_pct = int(args[i + 1])
+        elif a == "--scale":
+            if i + 1 >= len(args):
+                print("Hata: --scale değeri eksik.", file=sys.stderr)
+                return 2
+            try:
+                scale_pct = max(1, min(400, int(args[i + 1])))
+            except ValueError:
+                print("Hata: --scale 1-400 arası tam sayı olmalı.", file=sys.stderr)
+                return 2
             i += 2
-        elif a in ("--target", "-t") and i + 1 < len(args):
+        elif a in ("--target", "-t"):
+            if i + 1 >= len(args):
+                print("Hata: --target değeri eksik.", file=sys.stderr)
+                return 2
             target_ext = args[i + 1].lower().lstrip(".")
             i += 2
-        elif a == "--quality" and i + 1 < len(args):
-            quality = max(40, min(100, int(args[i + 1])))
+        elif a == "--quality":
+            if i + 1 >= len(args):
+                print("Hata: --quality değeri eksik.", file=sys.stderr)
+                return 2
+            try:
+                quality = max(40, min(100, int(args[i + 1])))
+            except ValueError:
+                print("Hata: --quality 40-100 arası tam sayı olmalı.", file=sys.stderr)
+                return 2
             i += 2
-        elif a in ("--output-dir", "-o") and i + 1 < len(args):
+        elif a in ("--output-dir", "-o"):
+            if i + 1 >= len(args):
+                print("Hata: --output-dir değeri eksik.", file=sys.stderr)
+                return 2
             out_dir = Path(args[i + 1])
             i += 2
+        elif a.startswith("-"):
+            print(f"Bilinmeyen bayrak: {a}", file=sys.stderr)
+            return 2
         else:
             files.append(Path(a))
             i += 1
@@ -615,6 +748,7 @@ def _run_pipeline_cli(args: list[str]) -> int:
                 files.append(Path(args[i]))
                 i += 1
         reg = create_default_registry()
+        _sync_cli_ocr_registry(reg, cfg)
         failed = False
         for src in files:
             try:

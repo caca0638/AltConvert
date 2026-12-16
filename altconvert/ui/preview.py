@@ -19,7 +19,12 @@ from PySide6.QtWidgets import (
 
 from altconvert.engines.pillow_engine import _ensure_heif_registered, _render_svg_to_pil
 from altconvert.i18n import t
-from altconvert.ui.theme import get_palette
+from altconvert.ui.theme import (
+    apply_windows_titlebar_theme,
+    build_app_palette,
+    build_app_stylesheet,
+    get_palette,
+)
 
 IMAGE_EXTS = {
     ".png",
@@ -178,7 +183,9 @@ class _ClickablePreviewLabel(QLabel):
         super().mouseReleaseEvent(event)
 
 
-def _open_preview_lightbox(file_path: Path, parent: QWidget | None = None) -> None:
+def _open_preview_lightbox(
+    file_path: Path, parent: QWidget | None = None, theme: str = "dark"
+) -> None:
     """Open a clean full-size modal lightbox for images, PDFs, or EPUB covers."""
     if not file_path.is_file():
         return
@@ -224,6 +231,9 @@ def _open_preview_lightbox(file_path: Path, parent: QWidget | None = None) -> No
 
     dlg = QDialog(parent)
     dlg.setWindowTitle(t("preview.lightbox_title", name=file_path.name))
+    dlg.setPalette(build_app_palette(theme))
+    dlg.setStyleSheet(build_app_stylesheet(theme))
+    apply_windows_titlebar_theme(int(dlg.winId()), theme)
     dlg.resize(min(960, max(420, qimg.width() + 48)), min(760, max(320, qimg.height() + 48)))
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(12, 12, 12, 12)
@@ -258,7 +268,7 @@ class _SinglePreviewBox(QFrame):
         self._content = _ClickablePreviewLabel(t("preview.no_file"), self)
         self._content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._content.setWordWrap(True)
-        self._content.setMinimumSize(180, 108)
+        self._content.setMinimumSize(140, 48)
         self._content.setProperty("muted", "true")
         self._content.clicked.connect(self._on_content_clicked)
         lay.addWidget(self._content, stretch=1)
@@ -267,10 +277,14 @@ class _SinglePreviewBox(QFrame):
         self._meta.setProperty("muted", "true")
         self._meta.setStyleSheet("font-size: 11px;")
         lay.addWidget(self._meta)
+        self._theme = "dark"
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = theme or "dark"
 
     def _on_content_clicked(self) -> None:
         if self._has_image and self._current_path is not None and self._current_path.is_file():
-            _open_preview_lightbox(self._current_path, parent=self.window())
+            _open_preview_lightbox(self._current_path, parent=self.window(), theme=self._theme)
 
     def clear_preview(self, placeholder: str | None = None) -> None:
         self._stop_worker()
@@ -321,6 +335,9 @@ class _SinglePreviewBox(QFrame):
         w.start()
 
     def _on_qimage(self, qimg: QImage) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if qimg.isNull():
             return
         self._has_image = True
@@ -331,6 +348,9 @@ class _SinglePreviewBox(QFrame):
         self._content.setPixmap(QPixmap.fromImage(qimg))
 
     def _on_pixmap(self, pix: QPixmap) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         self._has_image = True
         self._content.setCursor(Qt.CursorShape.PointingHandCursor)
         self._content.setToolTip(t("preview.click_zoom"))
@@ -339,6 +359,9 @@ class _SinglePreviewBox(QFrame):
         self._content.setPixmap(pix)
 
     def _on_text(self, text: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         self._has_image = False
         self._content.setCursor(Qt.CursorShape.ArrowCursor)
         self._content.setToolTip("")
@@ -390,6 +413,8 @@ class PreviewPanel(QFrame):
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme or "dark"
+        self.before_box.set_theme(self._theme)
+        self.after_box.set_theme(self._theme)
         if self._last_pair is not None:
             self._update_size_delta(*self._last_pair)
 

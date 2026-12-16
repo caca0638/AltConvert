@@ -72,6 +72,7 @@ from altconvert.ui.queue_table import ConversionQueueTable
 from altconvert.ui.radial_menu import RadialSlice
 from altconvert.ui.theme import (
     apply_windows_titlebar_theme,
+    build_app_palette,
     build_app_stylesheet,
     create_app_icon,
     create_nav_icon,
@@ -252,6 +253,8 @@ class MainWindow(QMainWindow):
         self._registry = registry
         self._files: list[Path] = []
         self._force_quit = False
+        self._is_paused = False
+        self._batch_running = False
         self._last_output_path: Path | None = None
         self._history_entries: list[HistoryEntry] = []
         self._update_worker: _UpdateCheckWorker | None = None
@@ -313,7 +316,7 @@ class MainWindow(QMainWindow):
         """Register productivity keyboard shortcuts for the desktop window."""
         self._shortcuts: list[QShortcut] = []
         bindings = [
-            ("Ctrl+O", self._pick_files_dialog),
+            ("Ctrl+O", self._on_open_shortcut),
             ("Ctrl+L", self._focus_url_input),
             ("Ctrl+1", lambda: self.switch_tab(self.TAB_CONVERT)),
             ("Ctrl+2", lambda: self.switch_tab(self.TAB_OCR)),
@@ -332,6 +335,22 @@ class MainWindow(QMainWindow):
         del_sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         del_sc.activated.connect(self._remove_selected_file)
         self._shortcuts.append(del_sc)
+
+    def _on_open_shortcut(self) -> None:
+        cur = self._stack.currentIndex()
+        if cur == self.TAB_OCR:
+            self._ocr_page._pick_image_dialog()
+            return
+        if cur == self.TAB_TOOLS:
+            sub = self._tools_page._tabs.currentIndex()
+            if sub == 0:
+                self._tools_page._pick_pdf_file()
+                return
+            if sub == 1:
+                self._tools_page._pick_images()
+                return
+        self.switch_tab(self.TAB_CONVERT)
+        self._pick_files_dialog()
 
     def _focus_url_input(self) -> None:
         self.switch_tab(self.TAB_CONVERT)
@@ -387,7 +406,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_open_out_btn"):
             self._open_out_btn.setText(t("convert.open_output"))
         if hasattr(self, "_pause_btn"):
-            self._pause_btn.setText(t("convert.pause"))
+            self._pause_btn.setText(
+                t("convert.resume") if self._is_paused else t("convert.pause")
+            )
         if hasattr(self, "_cancel_btn"):
             self._cancel_btn.setText(t("convert.cancel"))
         if hasattr(self, "_queue_table"):
@@ -434,7 +455,6 @@ class MainWindow(QMainWindow):
             self._rebuild_target_buttons()
         if hasattr(self, "_history_list") and hasattr(self, "_history_entries"):
             self._apply_history_filter()
-        self._refresh_shortcut_labels_sidebar()
 
     def _build_sidebar(self) -> QWidget:
         side = QWidget(self)
@@ -512,6 +532,7 @@ class MainWindow(QMainWindow):
         if idx == self.TAB_OCR:
             self._ocr_page.refresh_languages()
             self._ocr_page.refresh_ollama_status()
+            self._ocr_page.setFocus()
         elif idx == self.TAB_HISTORY:
             self.reload_history()
         elif idx == self.TAB_ENGINES:
@@ -673,6 +694,7 @@ class MainWindow(QMainWindow):
         p_lay.addWidget(self._progress_bar)
 
         lay.addWidget(self._progress_card)
+        self._update_queue_action_buttons()
         return page
 
     def _refresh_shortcut_labels_sidebar(self) -> None:
@@ -835,16 +857,39 @@ class MainWindow(QMainWindow):
         self._preview_panel.show_source(files[0] if files else None)
 
     def _on_queue_selection_changed(self, path: object) -> None:
-        self._preview_panel.show_source(path if isinstance(path, Path) else None)
+        if not isinstance(path, Path):
+            self._preview_panel.show_source(None)
+            return
+        entry = self._queue_table.selected_entry()
+        out_path = entry.get("output") if entry is not None else None
+        if isinstance(out_path, Path) and out_path.is_file():
+            self._preview_panel.show_pair(path, out_path)
+        else:
+            self._preview_panel.show_source(path)
+
+    def _update_queue_action_buttons(self) -> None:
+        has_files = bool(self._files)
+        idle = not self._batch_running
+        if hasattr(self, "_start_queue_btn"):
+            self._start_queue_btn.setEnabled(has_files and idle)
+        if hasattr(self, "_remove_sel_btn"):
+            self._remove_sel_btn.setEnabled(has_files and idle)
+        if hasattr(self, "_clear_list_btn"):
+            self._clear_list_btn.setEnabled(has_files and idle)
+        if hasattr(self, "_clear_done_btn"):
+            self._clear_done_btn.setEnabled(has_files and idle)
 
     def _on_queue_changed(self) -> None:
         self._files = self._queue_table.get_files()
         self._drop_zone.set_compact(bool(self._files))
         self._rebuild_target_buttons()
+        self._update_queue_action_buttons()
         if not self._files:
             self._preview_panel.show_source(None)
 
     def _emit_batch_queue(self) -> None:
+        if self._batch_running:
+            return
         files = self._queue_table.get_files()
         if not files:
             return
@@ -855,6 +900,7 @@ class MainWindow(QMainWindow):
         self._queue_table.update_status_by_path(src_path, status, pct=pct)
 
     def set_paused_state(self, paused: bool) -> None:
+        self._is_paused = bool(paused)
         self._pause_btn.setText(t("convert.resume") if paused else t("convert.pause"))
         if paused:
             self._progress_lbl.setText(t("convert.paused_msg"))
@@ -947,6 +993,8 @@ class MainWindow(QMainWindow):
         sub_pct: int,
         allow_pause: bool = True,
     ) -> None:
+        self._batch_running = True
+        self._update_queue_action_buttons()
         self._cancel_btn.setVisible(True)
         self._pause_btn.setVisible(allow_pause)
         self._open_out_btn.setVisible(False)
@@ -986,9 +1034,12 @@ class MainWindow(QMainWindow):
         source_sizes: dict[str, int] | None = None,
     ) -> None:
         if not keep_controls_active:
+            self._batch_running = False
+            self._is_paused = False
             self._cancel_btn.setVisible(False)
             self._pause_btn.setVisible(False)
             self._pause_btn.setText(t("convert.pause"))
+            self._update_queue_action_buttons()
         self._progress_bar.setValue(100 if ok_count > 0 and err_count == 0 else 0)
         self._last_output_path = first_output
         self._open_out_btn.setVisible(first_output is not None)
@@ -1018,6 +1069,9 @@ class MainWindow(QMainWindow):
         self.reload_history()
 
     def set_clipboard_ocr_completed(self, found_text: bool, err_msg: str = "") -> None:
+        self._batch_running = False
+        self._is_paused = False
+        self._update_queue_action_buttons()
         self._cancel_btn.setVisible(False)
         self._pause_btn.setVisible(False)
         self._pause_btn.setText(t("convert.pause"))
@@ -1128,6 +1182,8 @@ class MainWindow(QMainWindow):
         )
         self._filtered_history = []
         self._history_list.clear()
+        if hasattr(self, "_history_status_lbl"):
+            self._history_status_lbl.setText("")
         for entry in self._history_entries:
             if mode == "ok" and not entry.ok:
                 continue
@@ -1157,16 +1213,33 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(txt)
             item.setToolTip(entry.dst or entry.src)
             self._history_list.addItem(item)
+        if not self._filtered_history:
+            placeholder = (
+                t("history.empty") if not self._history_entries else t("history.no_match")
+            )
+            empty_item = QListWidgetItem(placeholder)
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self._history_list.addItem(empty_item)
 
     def _clear_history(self) -> None:
+        if not self._history_entries:
+            return
+        reply = QMessageBox.question(
+            self,
+            t("history.clear"),
+            t("history.clear_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         HistoryStore.clear()
         self.reload_history()
 
     def _selected_history_dst(self) -> Path | None:
         row = self._history_list.currentRow()
-        entries = self._filtered_history if self._filtered_history else self._history_entries
-        if 0 <= row < len(entries):
-            raw = entries[row].dst
+        if 0 <= row < len(self._filtered_history):
+            raw = self._filtered_history[row].dst
             if raw:
                 return Path(raw)
         return None
@@ -1460,24 +1533,24 @@ class MainWindow(QMainWindow):
         self._shortcuts_lbl.setStyleSheet("font-size: 11px;")
         c4_lay.addWidget(self._shortcuts_lbl)
 
-        diag_row = QHBoxLayout()
+        diag_grid = QGridLayout()
+        diag_grid.setSpacing(8)
         self._open_log_btn = QPushButton(t("settings.open_logs"), c4)
         self._open_log_btn.clicked.connect(self._open_log_folder)
-        diag_row.addWidget(self._open_log_btn)
+        diag_grid.addWidget(self._open_log_btn, 0, 0)
 
         self._copy_diag_btn = QPushButton(t("settings.copy_diag"), c4)
         self._copy_diag_btn.clicked.connect(self._copy_diagnostics)
-        diag_row.addWidget(self._copy_diag_btn)
+        diag_grid.addWidget(self._copy_diag_btn, 0, 1)
 
         self._check_update_btn = QPushButton(t("settings.check_updates"), c4)
         self._check_update_btn.clicked.connect(self._check_updates_async)
-        diag_row.addWidget(self._check_update_btn)
+        diag_grid.addWidget(self._check_update_btn, 1, 0)
 
         self._guide_btn = QPushButton(t("settings.show_onboarding"), c4)
         self._guide_btn.clicked.connect(self.show_onboarding_dialog)
-        diag_row.addWidget(self._guide_btn)
-        diag_row.addStretch(1)
-        c4_lay.addLayout(diag_row)
+        diag_grid.addWidget(self._guide_btn, 1, 1)
+        c4_lay.addLayout(diag_grid)
 
         backup_row = QHBoxLayout()
         self._export_cfg_btn = QPushButton(t("settings.export_cfg"), c4)
@@ -1512,7 +1585,7 @@ class MainWindow(QMainWindow):
         self._settings_saved_lbl.setProperty("muted", "true")
         bottom.addWidget(self._settings_saved_lbl, stretch=1)
 
-        self._settings_save_btn = QPushButton(t("settings.save"), outer)
+        self._settings_save_btn = QPushButton(t("settings.save").replace("&", "&&"), outer)
         self._settings_save_btn.setProperty("primary", "true")
         self._settings_save_btn.clicked.connect(self._save_settings)
         bottom.addWidget(self._settings_save_btn)
@@ -1577,7 +1650,7 @@ class MainWindow(QMainWindow):
         self._export_cfg_btn.setText(t("settings.export_cfg"))
         self._import_cfg_btn.setText(t("settings.import_cfg"))
         self._reset_cfg_btn.setText(t("settings.reset_cfg"))
-        self._settings_save_btn.setText(t("settings.save"))
+        self._settings_save_btn.setText(t("settings.save").replace("&", "&&"))
 
     def _open_log_folder(self) -> None:
         log_path = get_log_path()
@@ -1667,6 +1740,7 @@ class MainWindow(QMainWindow):
             self.apply_theme(self._config.theme)
             self.apply_language()
             self._ocr_page.sync_from_config()
+            self._tools_page.sync_from_config()
             self.settings_changed.emit()
             self._settings_saved_lbl.setText(t("settings.import_ok"))
             self.show_toast(t("settings.import_ok"), kind="success")
@@ -1674,6 +1748,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(exc))
 
     def _reset_settings_to_defaults(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            t("settings.reset_cfg"),
+            t("settings.reset_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         defaults = AppConfig(first_run_completed=True)
         for k, v in defaults.__dict__.items():
             setattr(self._config, k, v)
@@ -1682,6 +1765,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(self._config.theme)
         self.apply_language()
         self._ocr_page.sync_from_config()
+        self._tools_page.sync_from_config()
         self.settings_changed.emit()
         self._settings_saved_lbl.setText(t("settings.reset_ok"))
         self.show_toast(t("settings.reset_ok"), kind="info")
@@ -1716,6 +1800,7 @@ class MainWindow(QMainWindow):
         self._ollama_vision_edit.setText(self._config.ollama_vision_model)
         self._ollama_text_edit.setText(self._config.ollama_text_model)
         self._startup_check.setChecked(self._config.start_with_windows)
+        self._context_menu_check.setChecked(self._config.context_menu_enabled)
         self._sync_output_mode_inputs()
 
     def _on_live_theme_changed(self) -> None:
@@ -1816,6 +1901,7 @@ class MainWindow(QMainWindow):
         self.apply_language()
         self._rebuild_target_buttons()
         self._ocr_page.sync_from_config()
+        self._tools_page.sync_from_config()
         suffix = f" ({' | '.join(notes)})" if notes else ""
         self._settings_saved_lbl.setText(f"{t('settings.saved')}{suffix}")
         self.settings_changed.emit()
@@ -1859,6 +1945,13 @@ class MainWindow(QMainWindow):
         for eng in self._registry.all_engines():
             ready = self._registry.is_available(eng.id)
             pairs_count = len(eng.supported_conversions())
+            if pairs_count == 0:
+                pairs_count = sum(
+                    1
+                    for targets in CONVERSION_RULES.values()
+                    for cands in targets.values()
+                    if eng.id in cands
+                )
 
             card = QFrame(self._engines_host)
             card.setProperty("card", True)
@@ -1893,6 +1986,11 @@ class MainWindow(QMainWindow):
         self._engines_lay.addStretch(1)
 
     def apply_theme(self, theme: str) -> None:
+        pal_qt = build_app_palette(theme)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setPalette(pal_qt)
+        self.setPalette(pal_qt)
         self.setStyleSheet(build_app_stylesheet(theme))
         apply_windows_titlebar_theme(int(self.winId()), theme)
         self._refresh_nav_icons()
@@ -1944,7 +2042,6 @@ class MainWindow(QMainWindow):
 
     def _on_tools_toast(self, msg: str, kind: str, out_path: object) -> None:
         if isinstance(out_path, Path):
-            self._last_output_path = out_path
             self.show_toast(
                 msg,
                 kind=kind,

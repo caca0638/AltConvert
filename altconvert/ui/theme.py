@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPalette,
     QPen,
     QPixmap,
 )
@@ -249,14 +250,42 @@ def create_nav_icon(name: str, color: str, size: int = 18) -> QIcon:
     return QIcon(pm)
 
 
+def build_app_palette(theme: str) -> QPalette:
+    """Build a QPalette so native widgets (checkboxes, dialogs, scrollareas) stay themed."""
+    p = get_palette(theme)
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(p.window_bg))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(p.text))
+    pal.setColor(QPalette.ColorRole.Base, QColor(p.input_bg))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor(p.card_alt_bg))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(p.card_bg))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(p.text))
+    pal.setColor(QPalette.ColorRole.Text, QColor(p.text))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p.text_muted))
+    pal.setColor(QPalette.ColorRole.Button, QColor(p.card_alt_bg))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(p.text))
+    pal.setColor(QPalette.ColorRole.Mid, QColor("#94A3B8" if p.name == "light" else p.border))
+    pal.setColor(QPalette.ColorRole.Dark, QColor("#64748B" if p.name == "light" else p.border))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(p.accent))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(p.text_muted))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor(p.text_muted))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, QColor(p.text_muted))
+    return pal
+
+
 def build_app_stylesheet(theme: str) -> str:
     p = get_palette(theme)
+    progress_chunk = "#38BDF8" if p.name == "light" else p.accent
     return f"""
-    QMainWindow, QWidget#RootContainer {{
+    QMainWindow, QWidget#RootContainer, QDialog, QMessageBox, QProgressDialog {{
         background-color: {p.window_bg};
         color: {p.text};
         font-family: "Segoe UI", sans-serif;
         font-size: 13px;
+    }}
+    QStackedWidget {{
+        background-color: {p.window_bg};
     }}
     QWidget#Sidebar {{
         background-color: {p.sidebar_bg};
@@ -319,7 +348,7 @@ def build_app_stylesheet(theme: str) -> str:
         color: {p.text_muted};
         border: 1px solid {p.border};
     }}
-    QLineEdit, QSpinBox, QComboBox, QListWidget, QPlainTextEdit, QTableWidget {{
+    QLineEdit, QSpinBox, QComboBox, QListWidget, QPlainTextEdit, QTextBrowser, QTableWidget {{
         background-color: {p.input_bg};
         color: {p.text};
         border: 1px solid {p.border};
@@ -357,7 +386,18 @@ def build_app_stylesheet(theme: str) -> str:
     }}
     QScrollArea {{
         border: none;
-        background-color: transparent;
+        background-color: {p.window_bg};
+    }}
+    QScrollArea > QWidget > QWidget {{
+        background-color: {p.window_bg};
+    }}
+    QSplitter::handle {{
+        background-color: {p.border};
+        width: 2px;
+        height: 2px;
+    }}
+    QSplitter::handle:hover {{
+        background-color: {p.accent};
     }}
     QProgressBar {{
         background-color: {p.input_bg};
@@ -365,10 +405,11 @@ def build_app_stylesheet(theme: str) -> str:
         border-radius: 6px;
         text-align: center;
         color: {p.text};
+        font-weight: 600;
         min-height: 18px;
     }}
     QProgressBar::chunk {{
-        background-color: {p.accent};
+        background-color: {progress_chunk};
         border-radius: 5px;
     }}
     QCheckBox {{

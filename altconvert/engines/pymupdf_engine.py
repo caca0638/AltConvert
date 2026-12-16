@@ -436,21 +436,22 @@ def compress_pdf(src: Path, dst: Path, dpi: int = 150) -> None:
                     )
                 except Exception:
                     pass
-            # Downsample oversized raster images when target_dpi is aggressive (<=150)
-            if target_dpi <= 150 and hasattr(doc, "xref_set_key"):
+            # Downsample oversized raster images when target_dpi <= 220
+            if target_dpi <= 220 and hasattr(doc, "xref_set_key"):
                 try:
                     import io
 
                     from PIL import Image
 
                     seen_xrefs: set[int] = set()
-                    jpeg_q = 65 if target_dpi <= 96 else 78
+                    jpeg_q = 65 if target_dpi <= 96 else (78 if target_dpi <= 150 else 86)
                     max_side = int(target_dpi * 11.7)  # A4 long edge in pixels at target DPI
                     for page_idx in range(len(doc)):
                         page = doc[page_idx]
                         for img_info in page.get_images(full=True):
                             xref = int(img_info[0])
-                            if xref in seen_xrefs or xref <= 0:
+                            smask = int(img_info[1]) if len(img_info) > 1 else 0
+                            if xref in seen_xrefs or xref <= 0 or smask > 0:
                                 continue
                             seen_xrefs.add(xref)
                             base_img = doc.extract_image(xref)
@@ -461,11 +462,15 @@ def compress_pdf(src: Path, dst: Path, dpi: int = 150) -> None:
                             if max(w, h) <= max_side:
                                 continue
                             with Image.open(io.BytesIO(base_img["image"])) as raw_im:
-                                pil_im: Image.Image = (
-                                    raw_im
-                                    if raw_im.mode in ("RGB", "L")
-                                    else raw_im.convert("RGB")
-                                )
+                                if raw_im.mode in ("RGBA", "LA") or "transparency" in raw_im.info:
+                                    bg = Image.new("RGB", raw_im.size, (255, 255, 255))
+                                    rgba = raw_im.convert("RGBA")
+                                    bg.paste(rgba, mask=rgba.split()[-1])
+                                    pil_im: Image.Image = bg
+                                elif raw_im.mode in ("RGB", "L"):
+                                    pil_im = raw_im.copy()
+                                else:
+                                    pil_im = raw_im.convert("RGB")
                                 pil_im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
                                 buf = io.BytesIO()
                                 pil_im.save(buf, format="JPEG", quality=jpeg_q, optimize=True)

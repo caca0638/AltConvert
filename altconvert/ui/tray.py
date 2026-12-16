@@ -60,7 +60,6 @@ class AltConvertTray(QSystemTrayIcon):
     """System tray controller with Main Window, Screen OCR, Settings, and Quit."""
 
     main_window_requested = Signal()
-    drop_window_requested = Signal()
     screen_ocr_requested = Signal()
     settings_requested = Signal()
     settings_changed = Signal()

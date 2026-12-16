@@ -303,7 +303,12 @@ class RadialMenu(QWidget):
             elif is_hovered:
                 fill = QColor(accent_color.red(), accent_color.green(), accent_color.blue(), 238)
                 border = QColor(255, 255, 255, 235)
-                text_color = QColor(255, 255, 255)
+                lum = (
+                    0.299 * accent_color.red()
+                    + 0.587 * accent_color.green()
+                    + 0.114 * accent_color.blue()
+                )
+                text_color = QColor(15, 23, 42) if lum > 165 else QColor(255, 255, 255)
             else:
                 if is_light:
                     fill = QColor(255, 255, 255, 242)
@@ -420,10 +425,14 @@ class RadialMenu(QWidget):
             Qt.AlignmentFlag.AlignCenter,
             elided_title,
         )
-        painter.setFont(QFont("Segoe UI", 6))
+        sub_font = QFont("Segoe UI", 6)
+        elided_sub = QFontMetrics(sub_font).elidedText(
+            hub_sub, Qt.TextElideMode.ElideRight, 84
+        )
+        painter.setFont(sub_font)
         painter.setPen(sub_color)
         painter.drawText(
             QRectF(center.x() - 44, center.y() + 2, 88, 18),
             Qt.AlignmentFlag.AlignCenter,
-            hub_sub,
+            elided_sub,
         )

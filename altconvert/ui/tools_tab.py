@@ -42,7 +42,7 @@ from altconvert.engines.pdf_tools import (
 from altconvert.i18n import t
 from altconvert.pipelines import PipelineProfile, default_pipelines, run_pipeline_on_file
 from altconvert.watch_folder import WatchFolderRule, WatchFolderService
-from altconvert.worker import unique_output_path
+from altconvert.worker import _release_reserved_path, unique_output_path
 
 
 class _TaskWorker(QThread):
@@ -93,6 +93,8 @@ class ToolsHubWidget(QWidget):
         self._pdf_path: Path | None = None
         self._pdf_page_count: int = 0
         self._img_files: list[Path] = []
+        self._editing_profile_id: str | None = None
+        self._watch_log_entries: list[str] = []
 
         if not self._config.pipelines:
             self._config.pipelines = [p.to_dict() for p in default_pipelines()]
@@ -106,18 +108,34 @@ class ToolsHubWidget(QWidget):
         root.addWidget(self._header_lbl)
 
         self._tabs = QTabWidget(self)
-        self._tabs.addTab(self._build_pdf_tab(), t("tools.tab_pdf"))
-        self._tabs.addTab(self._build_image_tab(), t("tools.tab_image"))
-        self._tabs.addTab(self._build_pipelines_tab(), t("tools.tab_pipelines"))
-        self._tabs.addTab(self._build_watch_tab(), t("tools.tab_watch"))
+        self._tabs.addTab(self._build_pdf_tab(), t("tools.tab_pdf").replace("&", "&&"))
+        self._tabs.addTab(self._build_image_tab(), t("tools.tab_image").replace("&", "&&"))
+        self._tabs.addTab(
+            self._build_pipelines_tab(), t("tools.tab_pipelines").replace("&", "&&")
+        )
+        self._tabs.addTab(self._build_watch_tab(), t("tools.tab_watch").replace("&", "&&"))
         root.addWidget(self._tabs, stretch=1)
 
         self._status_lbl = QLabel("", self)
         self._status_lbl.setProperty("muted", "true")
         root.addWidget(self._status_lbl)
 
+        self._async_buttons: list[QPushButton] = [
+            self._pdf_split_btn,
+            self._pdf_reorder_btn,
+            self._pdf_encrypt_btn,
+            self._pdf_decrypt_btn,
+            self._pdf_wm_btn,
+            self._img_run_btn,
+            self._pipe_run_btn,
+            self._pipe_queue_btn,
+        ]
+        self._update_pdf_split_controls()
+        self._update_image_quality_control()
         self._refresh_pipelines_list()
         self._refresh_watch_list()
+        self._refresh_watch_log_view()
+        self._update_watch_target_control()
 
     def set_watch_service(self, service: WatchFolderService) -> None:
         self._watch_service = service
@@ -176,6 +194,7 @@ class ToolsHubWidget(QWidget):
         self._pdf_split_mode.addItem(t("tools.pdf_split_each"), "each")
         self._pdf_split_mode.addItem(t("tools.pdf_split_chunks"), "chunks")
         self._pdf_split_mode.addItem(t("tools.pdf_split_range"), "range")
+        self._pdf_split_mode.currentIndexChanged.connect(self._update_pdf_split_controls)
         f_split.addRow(self._pdf_split_mode_lbl, self._pdf_split_mode)
 
         self._pdf_pages_lbl = QLabel(t("tools.pdf_pages_lbl"), c_split)
@@ -274,6 +293,11 @@ class ToolsHubWidget(QWidget):
         lay.addStretch(1)
         return _wrap_scroll(self, holder)
 
+    def _update_pdf_split_controls(self) -> None:
+        mode = str(self._pdf_split_mode.currentData() or "each")
+        self._pdf_range_edit.setEnabled(mode == "range")
+        self._pdf_chunk_spin.setEnabled(mode == "chunks")
+
     def _pick_pdf_file(self) -> None:
         selected, _ = QFileDialog.getOpenFileName(
             self, t("tools.pdf_pick"), "", "PDF (*.pdf)"
@@ -334,13 +358,16 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_edited")
 
         def _work() -> tuple[str, Path | None]:
-            count = reorder_or_delete_pages(
-                src,
-                dst,
-                keep_spec=spec if mode == "keep" else "",
-                delete_spec=spec if mode == "delete" else "",
-                password=pw,
-            )
+            try:
+                count = reorder_or_delete_pages(
+                    src,
+                    dst,
+                    keep_spec=spec if mode == "keep" else "",
+                    delete_spec=spec if mode == "delete" else "",
+                    password=pw,
+                )
+            finally:
+                _release_reserved_path(dst)
             HistoryStore.append(src, dst, True, f"Pages ({count})")
             return f"{dst.name} ({count})", dst
 
@@ -354,7 +381,10 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_locked")
 
         def _work() -> tuple[str, Path | None]:
-            encrypt_pdf(src, dst, user_password=pw)
+            try:
+                encrypt_pdf(src, dst, user_password=pw)
+            finally:
+                _release_reserved_path(dst)
             HistoryStore.append(src, dst, True, "AES-256")
             return f"AES-256: {dst.name}", dst
 
@@ -368,7 +398,10 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_unlocked")
 
         def _work() -> tuple[str, Path | None]:
-            decrypt_pdf(src, dst, password=pw)
+            try:
+                decrypt_pdf(src, dst, password=pw)
+            finally:
+                _release_reserved_path(dst)
             HistoryStore.append(src, dst, True, "Unlocked")
             return f"OK: {dst.name}", dst
 
@@ -385,7 +418,12 @@ class ToolsHubWidget(QWidget):
         dst = unique_output_path(src, "pdf", suffix_tag="_watermark")
 
         def _work() -> tuple[str, Path | None]:
-            pages = watermark_pdf(src, dst, text=wm_txt, opacity=opacity, angle=angle, password=pw)
+            try:
+                pages = watermark_pdf(
+                    src, dst, text=wm_txt, opacity=opacity, angle=angle, password=pw
+                )
+            finally:
+                _release_reserved_path(dst)
             HistoryStore.append(src, dst, True, f"Watermark ({pages}p)")
             return f"{dst.name} ({pages}p)", dst
 
@@ -403,6 +441,10 @@ class ToolsHubWidget(QWidget):
         self._img_pick_btn.setProperty("primary", "true")
         self._img_pick_btn.clicked.connect(self._pick_images)
         top.addWidget(self._img_pick_btn)
+
+        self._img_remove_btn = QPushButton(t("tools.img_remove"), holder)
+        self._img_remove_btn.clicked.connect(self._remove_selected_image)
+        top.addWidget(self._img_remove_btn)
 
         self._img_clear_btn = QPushButton(t("tools.img_clear"), holder)
         self._img_clear_btn.clicked.connect(self._clear_images)
@@ -454,6 +496,7 @@ class ToolsHubWidget(QWidget):
         self._img_fmt_combo.addItem(t("tools.img_keep_fmt"), "")
         for fmt in ("webp", "jpg", "png", "avif", "bmp", "tiff"):
             self._img_fmt_combo.addItem(fmt.upper(), fmt)
+        self._img_fmt_combo.currentIndexChanged.connect(self._update_image_quality_control)
         out_row.addWidget(self._img_fmt_combo)
 
         self._img_quality_spin = QSpinBox(card)
@@ -471,12 +514,19 @@ class ToolsHubWidget(QWidget):
         lay.addStretch(1)
         return _wrap_scroll(self, holder)
 
+    def _update_image_quality_control(self) -> None:
+        fmt = str(self._img_fmt_combo.currentData() or "").lower()
+        self._img_quality_spin.setEnabled(fmt not in {"png", "bmp", "tiff"})
+
     def _pick_images(self) -> None:
+        flt = t("tools.img_dialog_filter")
+        if flt == "tools.img_dialog_filter":
+            flt = "Images (*.png *.jpg *.jpeg *.jfif *.webp *.bmp *.tiff *.heic *.heif *.avif)"
         files, _ = QFileDialog.getOpenFileNames(
             self,
             t("tools.img_pick"),
             "",
-            "Images (*.png *.jpg *.jpeg *.jfif *.webp *.bmp *.tiff *.heic *.heif *.avif)",
+            flt,
         )
         if files:
             self.add_images([Path(raw) for raw in files])
@@ -487,6 +537,12 @@ class ToolsHubWidget(QWidget):
                 self._img_files.append(p)
                 tags = inspect_image_metadata_count(p)
                 self._img_list.addItem(f"{p.name}  (EXIF/meta: {tags})")
+
+    def _remove_selected_image(self) -> None:
+        row = self._img_list.currentRow()
+        if 0 <= row < len(self._img_files):
+            self._img_files.pop(row)
+            self._img_list.takeItem(row)
 
     def _clear_images(self) -> None:
         self._img_files.clear()
@@ -533,6 +589,8 @@ class ToolsHubWidget(QWidget):
                 except Exception as exc:
                     HistoryStore.append(src, None, False, str(exc), src_size=src_sz)
                     failed.append(f"{src.name}: {exc}")
+                finally:
+                    _release_reserved_path(dst)
             if ok == 0 and failed:
                 raise ConversionError(failed[0])
             if failed:
@@ -552,8 +610,8 @@ class ToolsHubWidget(QWidget):
         lay.setSpacing(10)
 
         self._pipe_list = QListWidget(holder)
-        self._pipe_list.setMinimumHeight(105)
-        self._pipe_list.setMaximumHeight(160)
+        self._pipe_list.setMinimumHeight(115)
+        self._pipe_list.setMaximumHeight(184)
         self._pipe_list.currentRowChanged.connect(self._on_pipeline_selected)
         lay.addWidget(self._pipe_list)
 
@@ -566,6 +624,10 @@ class ToolsHubWidget(QWidget):
         self._pipe_queue_btn = QPushButton(t("tools.pipe_run_queue"), holder)
         self._pipe_queue_btn.clicked.connect(self._run_selected_pipeline_on_queue)
         btn_bar.addWidget(self._pipe_queue_btn)
+
+        self._pipe_new_btn = QPushButton(t("tools.pipe_new"), holder)
+        self._pipe_new_btn.clicked.connect(self._start_new_pipeline)
+        btn_bar.addWidget(self._pipe_new_btn)
 
         self._pipe_del_btn = QPushButton(t("tools.pipe_delete"), holder)
         self._pipe_del_btn.clicked.connect(self._delete_selected_pipeline)
@@ -633,21 +695,50 @@ class ToolsHubWidget(QWidget):
     def _get_pipelines(self) -> list[PipelineProfile]:
         return [PipelineProfile.from_dict(d) for d in self._config.pipelines]
 
-    def _refresh_pipelines_list(self) -> None:
+    def _refresh_pipelines_list(self, select_id: str | None = None) -> None:
+        self._pipe_list.blockSignals(True)
         self._pipe_list.clear()
-        for prof in self._get_pipelines():
+        profs = self._get_pipelines()
+        target_row = 0
+        for idx, prof in enumerate(profs):
             item = QListWidgetItem(f"{prof.name}   [{prof.summary()}]")
             item.setData(Qt.ItemDataRole.UserRole, prof.id)
             self._pipe_list.addItem(item)
+            if select_id and prof.id == select_id:
+                target_row = idx
+        self._pipe_list.blockSignals(False)
         if self._pipe_list.count() > 0:
-            self._pipe_list.setCurrentRow(0)
+            self._pipe_list.setCurrentRow(target_row)
+            self._on_pipeline_selected(target_row)
+        else:
+            self._editing_profile_id = None
         self._refresh_watch_pipeline_combo()
+        if hasattr(self, "_watch_list"):
+            self._refresh_watch_list()
+
+    def _start_new_pipeline(self) -> None:
+        self._editing_profile_id = None
+        self._pipe_list.blockSignals(True)
+        self._pipe_list.clearSelection()
+        self._pipe_list.setCurrentRow(-1)
+        self._pipe_list.blockSignals(False)
+        self._pipe_name_edit.clear()
+        self._pipe_ext_combo.setCurrentIndex(0)
+        self._pipe_maxw_spin.setValue(0)
+        self._pipe_qual_spin.setValue(self._config.image_quality)
+        self._pipe_strip_chk.setChecked(False)
+        self._pipe_comp_pdf_chk.setChecked(False)
+        self._pipe_trash_chk.setChecked(False)
+        self._pipe_wm_edit.clear()
+        self._pipe_name_edit.setFocus()
 
     def _on_pipeline_selected(self, row: int) -> None:
         profs = self._get_pipelines()
         if not (0 <= row < len(profs)):
+            self._editing_profile_id = None
             return
         p = profs[row]
+        self._editing_profile_id = p.id
         self._pipe_name_edit.setText(p.name)
         idx = self._pipe_ext_combo.findData(p.target_ext)
         if idx >= 0:
@@ -665,23 +756,25 @@ class ToolsHubWidget(QWidget):
             self._emit_status(t("tools.msg_pipe_name"), kind="warning")
             return
         max_px = self._pipe_maxw_spin.value()
-        prof = PipelineProfile.from_dict(
-            {
-                "name": name,
-                "target_ext": str(self._pipe_ext_combo.currentData() or ""),
-                "strip_metadata": self._pipe_strip_chk.isChecked(),
-                "max_width": max_px,
-                "max_height": max_px,
-                "quality": self._pipe_qual_spin.value(),
-                "compress_pdf": self._pipe_comp_pdf_chk.isChecked(),
-                "pdf_dpi": self._config.pdf_compress_dpi,
-                "watermark_text": self._pipe_wm_edit.text().strip(),
-                "audio_bitrate": self._config.audio_bitrate,
-                "video_quality_preset": self._config.video_quality_preset,
-                "trash_original": self._pipe_trash_chk.isChecked(),
-            }
-        )
         profs = self._get_pipelines()
+        existing_ids = {p.id for p in profs}
+        payload: dict[str, object] = {
+            "name": name,
+            "target_ext": str(self._pipe_ext_combo.currentData() or ""),
+            "strip_metadata": self._pipe_strip_chk.isChecked(),
+            "max_width": max_px,
+            "max_height": max_px,
+            "quality": self._pipe_qual_spin.value(),
+            "compress_pdf": self._pipe_comp_pdf_chk.isChecked(),
+            "pdf_dpi": self._config.pdf_compress_dpi,
+            "watermark_text": self._pipe_wm_edit.text().strip(),
+            "audio_bitrate": self._config.audio_bitrate,
+            "video_quality_preset": self._config.video_quality_preset,
+            "trash_original": self._pipe_trash_chk.isChecked(),
+        }
+        if self._editing_profile_id and self._editing_profile_id in existing_ids:
+            payload["id"] = self._editing_profile_id
+        prof = PipelineProfile.from_dict(payload)
         updated = False
         for i, existing in enumerate(profs):
             if existing.id == prof.id:
@@ -692,7 +785,7 @@ class ToolsHubWidget(QWidget):
             profs.append(prof)
         self._config.pipelines = [p.to_dict() for p in profs]
         self._config.save()
-        self._refresh_pipelines_list()
+        self._refresh_pipelines_list(select_id=prof.id)
         self._emit_status(t("tools.msg_pipe_saved", name=prof.name), kind="success")
 
     def _delete_selected_pipeline(self) -> None:
@@ -702,8 +795,15 @@ class ToolsHubWidget(QWidget):
             return
         removed = profs.pop(row)
         self._config.pipelines = [p.to_dict() for p in profs]
+        detached_rules = 0
+        for raw_rule in self._config.watch_folders:
+            if str(raw_rule.get("pipeline_id") or "") == removed.id:
+                raw_rule["pipeline_id"] = ""
+                detached_rules += 1
         self._config.save()
         self._refresh_pipelines_list()
+        if detached_rules > 0 and self._watch_service is not None:
+            self._watch_service.reload_rules()
         self._emit_status(t("tools.msg_pipe_deleted", name=removed.name), kind="info")
 
     def _run_pipeline_paths(self, prof: PipelineProfile, paths: list[Path]) -> None:
@@ -768,8 +868,12 @@ class ToolsHubWidget(QWidget):
         lay.setContentsMargins(14, 14, 14, 14)
         lay.setSpacing(10)
 
+        self._watch_rules_hdr = QLabel(t("tools.watch_rules_hdr"), holder)
+        self._watch_rules_hdr.setStyleSheet("font-weight: 700; font-size: 13px;")
+        lay.addWidget(self._watch_rules_hdr)
+
         self._watch_list = QListWidget(holder)
-        self._watch_list.setMinimumHeight(95)
+        self._watch_list.setMinimumHeight(90)
         self._watch_list.setMaximumHeight(140)
         lay.addWidget(self._watch_list)
 
@@ -828,6 +932,7 @@ class ToolsHubWidget(QWidget):
         rule_row.addWidget(self._watch_target_combo)
 
         self._watch_pipe_combo = QComboBox(card)
+        self._watch_pipe_combo.currentIndexChanged.connect(self._update_watch_target_control)
         rule_row.addWidget(self._watch_pipe_combo)
 
         self._watch_add_btn = QPushButton(t("tools.watch_add"), card)
@@ -840,12 +945,31 @@ class ToolsHubWidget(QWidget):
         form.addRow(self._watch_trash_chk)
         lay.addWidget(card)
 
+        self._watch_log_hdr = QLabel(t("tools.watch_log_hdr"), holder)
+        self._watch_log_hdr.setStyleSheet("font-weight: 700; font-size: 13px;")
+        lay.addWidget(self._watch_log_hdr)
+
         self._watch_log = QListWidget(holder)
-        self._watch_log.setMinimumHeight(80)
+        self._watch_log.setMinimumHeight(76)
         self._watch_log.setMaximumHeight(120)
         lay.addWidget(self._watch_log)
         lay.addStretch(1)
         return _wrap_scroll(self, holder)
+
+    def _update_watch_target_control(self) -> None:
+        if hasattr(self, "_watch_target_combo") and hasattr(self, "_watch_pipe_combo"):
+            using_pipe = bool(self._watch_pipe_combo.currentData())
+            self._watch_target_combo.setEnabled(not using_pipe)
+
+    def _refresh_watch_log_view(self) -> None:
+        self._watch_log.clear()
+        if not self._watch_log_entries:
+            empty_item = QListWidgetItem(t("tools.watch_log_empty"))
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self._watch_log.addItem(empty_item)
+            return
+        for entry in self._watch_log_entries:
+            self._watch_log.addItem(entry)
 
     def _refresh_watch_pipeline_combo(self) -> None:
         if not hasattr(self, "_watch_pipe_combo"):
@@ -872,12 +996,28 @@ class ToolsHubWidget(QWidget):
 
     def _refresh_watch_list(self) -> None:
         self._watch_list.clear()
-        for raw in self._config.watch_folders:
+        if not self._config.watch_folders:
+            empty_item = QListWidgetItem(t("tools.watch_rules_empty"))
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self._watch_list.addItem(empty_item)
+            return
+        pipe_names = {p.id: p.name for p in default_pipelines()}
+        for p in self._get_pipelines():
+            pipe_names[p.id] = p.name
+        on_lbl = t("tools.watch_on")
+        off_lbl = t("tools.watch_off")
+        for idx, raw in enumerate(self._config.watch_folders):
             r = WatchFolderRule.from_dict(raw)
-            state = "ON" if r.enabled else "OFF"
-            action = r.pipeline_id if r.pipeline_id else r.target_ext.upper()
+            state = on_lbl if r.enabled else off_lbl
+            action = (
+                pipe_names.get(r.pipeline_id, r.pipeline_id)
+                if r.pipeline_id
+                else r.target_ext.upper()
+            )
             exts = ",".join(r.extensions)
-            self._watch_list.addItem(f"[{state}] {r.source_dir} ({exts}) → {action}")
+            item = QListWidgetItem(f"[{state}] {r.source_dir} ({exts}) → {action}")
+            item.setData(Qt.ItemDataRole.UserRole, idx)
+            self._watch_list.addItem(item)
 
     def _add_watch_rule(self) -> None:
         src_dir = self._watch_src_edit.text().strip()
@@ -907,8 +1047,11 @@ class ToolsHubWidget(QWidget):
         self._emit_status(t("tools.msg_watch_added", path=rule.source_dir), kind="success")
 
     def _toggle_selected_watch(self) -> None:
-        row = self._watch_list.currentRow()
-        if not (0 <= row < len(self._config.watch_folders)):
+        item = self._watch_list.currentItem()
+        if item is None:
+            return
+        row = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(row, int) or not (0 <= row < len(self._config.watch_folders)):
             return
         cur = bool(self._config.watch_folders[row].get("enabled", True))
         self._config.watch_folders[row]["enabled"] = not cur
@@ -919,8 +1062,11 @@ class ToolsHubWidget(QWidget):
         self.watch_rules_changed.emit()
 
     def _remove_selected_watch(self) -> None:
-        row = self._watch_list.currentRow()
-        if not (0 <= row < len(self._config.watch_folders)):
+        item = self._watch_list.currentItem()
+        if item is None:
+            return
+        row = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(row, int) or not (0 <= row < len(self._config.watch_folders)):
             return
         self._config.watch_folders.pop(row)
         self._config.save()
@@ -936,16 +1082,36 @@ class ToolsHubWidget(QWidget):
         self._emit_status(t("tools.msg_watch_scanned", count=queued), kind="info")
 
     def _on_watch_converted(self, src: str, dst: str, rule_name: str) -> None:
-        self._watch_log.insertItem(0, f"✓ [{rule_name}] {Path(src).name} → {Path(dst).name}")
+        self._watch_log_entries.insert(0, f"✓ [{rule_name}] {Path(src).name} → {Path(dst).name}")
+        del self._watch_log_entries[100:]
+        self._refresh_watch_log_view()
         self.history_updated.emit()
 
     def _on_watch_failed(self, src: str, err: str, rule_name: str) -> None:
-        self._watch_log.insertItem(0, f"✗ [{rule_name}] {Path(src).name}: {err}")
+        self._watch_log_entries.insert(0, f"✗ [{rule_name}] {Path(src).name}: {err}")
+        del self._watch_log_entries[100:]
+        self._refresh_watch_log_view()
         self.history_updated.emit()
 
+    def sync_from_config(self) -> None:
+        """Refresh controls, profiles, and watch rules after Settings Save/Import/Reset."""
+        if not self._config.pipelines:
+            self._config.pipelines = [p.to_dict() for p in default_pipelines()]
+        self._img_quality_spin.setValue(self._config.image_quality)
+        self._refresh_pipelines_list()
+        self._refresh_watch_list()
+        self._update_watch_target_control()
+        if self._watch_service is not None:
+            self._watch_service.reload_rules()
+
     # ------------------------------------------------------------------ Shared async & lifecycle
+    def _set_async_buttons_enabled(self, enabled: bool) -> None:
+        for btn in self._async_buttons:
+            btn.setEnabled(enabled)
+
     def _run_async(self, fn: Callable[[], tuple[str, Path | None]]) -> None:
         self._status_lbl.setText(t("tools.processing"))
+        self._set_async_buttons_enabled(False)
         worker = _TaskWorker(fn, self)
         worker.completed.connect(lambda ok, msg, out, w=worker: self._on_task_done(ok, msg, out, w))
         worker.finished.connect(lambda w=worker: self._cleanup_worker(w))
@@ -962,6 +1128,8 @@ class ToolsHubWidget(QWidget):
     def _cleanup_worker(self, worker: _TaskWorker) -> None:
         if worker in self._workers:
             self._workers.remove(worker)
+        if not self._workers:
+            self._set_async_buttons_enabled(True)
         worker.deleteLater()
 
     def _emit_status(self, msg: str, *, kind: str = "info", out_path: Path | None = None) -> None:
@@ -970,10 +1138,10 @@ class ToolsHubWidget(QWidget):
 
     def apply_language(self) -> None:
         self._header_lbl.setText(t("tools.title"))
-        self._tabs.setTabText(0, t("tools.tab_pdf"))
-        self._tabs.setTabText(1, t("tools.tab_image"))
-        self._tabs.setTabText(2, t("tools.tab_pipelines"))
-        self._tabs.setTabText(3, t("tools.tab_watch"))
+        self._tabs.setTabText(0, t("tools.tab_pdf").replace("&", "&&"))
+        self._tabs.setTabText(1, t("tools.tab_image").replace("&", "&&"))
+        self._tabs.setTabText(2, t("tools.tab_pipelines").replace("&", "&&"))
+        self._tabs.setTabText(3, t("tools.tab_watch").replace("&", "&&"))
 
         self._pdf_pick_btn.setText(t("tools.pdf_pick"))
         if self._pdf_path is None:
@@ -1007,6 +1175,7 @@ class ToolsHubWidget(QWidget):
         self._pdf_wm_btn.setText(t("tools.pdf_watermark_btn"))
 
         self._img_pick_btn.setText(t("tools.img_pick"))
+        self._img_remove_btn.setText(t("tools.img_remove"))
         self._img_clear_btn.setText(t("tools.img_clear"))
         self._img_strip_check.setText(t("tools.img_strip_exif"))
         self._img_resize_lbl.setText(t("tools.img_resize_lbl"))
@@ -1027,10 +1196,13 @@ class ToolsHubWidget(QWidget):
         self._pipe_wm_lbl.setText(t("tools.pipe_wm_lbl"))
         self._pipe_wm_edit.setPlaceholderText(t("tools.pipe_wm_ph"))
         self._pipe_save_btn.setText(t("tools.pipe_add"))
+        self._pipe_new_btn.setText(t("tools.pipe_new"))
         self._pipe_del_btn.setText(t("tools.pipe_delete"))
         self._pipe_run_btn.setText(t("tools.pipe_run"))
         self._pipe_queue_btn.setText(t("tools.pipe_run_queue"))
 
+        self._watch_rules_hdr.setText(t("tools.watch_rules_hdr"))
+        self._watch_log_hdr.setText(t("tools.watch_log_hdr"))
         self._watch_src_lbl.setText(t("tools.watch_src_lbl"))
         self._watch_src_edit.setPlaceholderText(t("tools.watch_src_ph"))
         self._watch_dst_lbl.setText(t("tools.watch_dst_lbl"))
@@ -1044,6 +1216,8 @@ class ToolsHubWidget(QWidget):
         self._watch_src_btn.setText(t("tools.watch_pick_src"))
         self._watch_dst_btn.setText(t("tools.watch_pick_dst"))
         self._refresh_watch_pipeline_combo()
+        self._refresh_watch_list()
+        self._refresh_watch_log_view()
 
     def shutdown(self) -> None:
         for w in list(self._workers):

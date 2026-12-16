@@ -7,6 +7,8 @@ import sys
 import winreg
 from pathlib import Path
 
+from altconvert.i18n import t
+
 SUBKEY = r"Software\Classes\*\shell\AltConvert"
 
 
@@ -29,18 +31,27 @@ def _resolve_command_target(exe_path: Path | None = None) -> tuple[str, str]:
 
 
 def install_context_menu(exe_path: Path | None = None) -> tuple[bool, str]:
-    """Register 'AltConvert ile Dönüştür' in HKCU Explorer file context menu."""
+    """Register localized 'Convert with AltConvert' in HKCU Explorer file context menu."""
     cmd_str, icon_str = _resolve_command_target(exe_path)
+    label = t("shell.context_menu")
+    if label == "shell.context_menu":
+        label = "AltConvert ile Dönüştür"
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SUBKEY) as key:
-            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "AltConvert ile Dönüştür")
-            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, "AltConvert ile Dönüştür")
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, label)
+            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, label)
             winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, icon_str)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SUBKEY + r"\command") as cmd_key:
             winreg.SetValueEx(cmd_key, "", 0, winreg.REG_SZ, cmd_str)
-        return True, "Sağ tık menüsü başarıyla eklendi."
+        ok_msg = t("shell.install_ok")
+        return True, (
+            ok_msg if ok_msg != "shell.install_ok" else "Sağ tık menüsü başarıyla eklendi."
+        )
     except OSError as exc:
-        return False, f"Sağ tık menüsü eklenemedi: {exc}"
+        err_msg = t("shell.install_err", err=exc)
+        return False, (
+            err_msg if err_msg != "shell.install_err" else f"Sağ tık menüsü eklenemedi: {exc}"
+        )
 
 
 def uninstall_context_menu() -> tuple[bool, str]:
@@ -54,9 +65,15 @@ def uninstall_context_menu() -> tuple[bool, str]:
             winreg.DeleteKey(winreg.HKEY_CURRENT_USER, SUBKEY)
         except FileNotFoundError:
             pass
-        return True, "Sağ tık menüsü başarıyla kaldırıldı."
+        ok_msg = t("shell.uninstall_ok")
+        return True, (
+            ok_msg if ok_msg != "shell.uninstall_ok" else "Sağ tık menüsü başarıyla kaldırıldı."
+        )
     except OSError as exc:
-        return False, f"Sağ tık menüsü kaldırılamadı: {exc}"
+        err_msg = t("shell.uninstall_err", err=exc)
+        return False, (
+            err_msg if err_msg != "shell.uninstall_err" else f"Sağ tık menüsü kaldırılamadı: {exc}"
+        )
 
 
 def is_context_menu_installed() -> bool:

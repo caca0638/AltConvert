@@ -13,12 +13,14 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from altconvert.config import AppConfig, HistoryStore
 from altconvert.engines import ConversionError, EngineRegistry
 from altconvert.engines.ffmpeg_engine import FFmpegEngine
+from altconvert.engines.ocr_engine import OcrEngine
 from altconvert.engines.pillow_engine import PillowEngine
+from altconvert.engines.web_audio_engine import WebAudioEngine
 from altconvert.i18n import t
 from altconvert.logging_setup import get_logger
-from altconvert.pipelines import PipelineProfile, run_pipeline_on_file
+from altconvert.pipelines import PipelineProfile, default_pipelines, run_pipeline_on_file
 from altconvert.registry import CONVERSION_RULES
-from altconvert.worker import unique_output_path
+from altconvert.worker import _output_verified, _release_reserved_path, unique_output_path
 
 _log = get_logger("altconvert.watch_folder")
 
@@ -106,25 +108,37 @@ def execute_watch_rule_on_file(
     rule: WatchFolderRule,
     registry: EngineRegistry,
     config: AppConfig,
+    *,
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     """Convert one file according to a WatchFolderRule and return output path."""
+    if rule.has_overlapping_output_dir():
+        raise ConversionError(
+            "İzlenen klasör ile çıktı klasörü çakışıyor; sonsuz döngü önlendi."
+        )
     out_dir = rule.resolved_output_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Check if linked to a custom PipelineProfile
+    # Check if linked to a custom or built-in PipelineProfile
     if rule.pipeline_id:
-        for raw_p in getattr(config, "pipelines", []):
-            prof = PipelineProfile.from_dict(raw_p)
-            if prof.id == rule.pipeline_id:
-                if rule.trash_original:
-                    prof.trash_original = True
-                return run_pipeline_on_file(
-                    src,
-                    prof,
-                    registry,
-                    output_dir=out_dir,
-                    preferred_doc_engine=config.preferred_doc_engine,
-                )
+        candidates_profiles = [
+            PipelineProfile.from_dict(raw_p) for raw_p in getattr(config, "pipelines", [])
+        ]
+        matched = next((p for p in candidates_profiles if p.id == rule.pipeline_id), None)
+        if matched is None:
+            matched = next((p for p in default_pipelines() if p.id == rule.pipeline_id), None)
+        if matched is None:
+            raise ConversionError(f"Bağlı özel profil bulunamadı: {rule.pipeline_id}")
+        if rule.trash_original:
+            matched.trash_original = True
+        return run_pipeline_on_file(
+            src,
+            matched,
+            registry,
+            output_dir=out_dir,
+            preferred_doc_engine=config.preferred_doc_engine,
+            cancel_event=cancel_event,
+        )
 
     src_ext = src.suffix.lower().lstrip(".")
     target_ext = rule.target_ext.lower().lstrip(".")
@@ -139,26 +153,53 @@ def execute_watch_rule_on_file(
         raise ConversionError(f"Uygun motor bulunamadı ({src_ext} -> {target_ext}).")
 
     dst = unique_output_path(src, target_ext, output_dir=out_dir)
-    if isinstance(engine, PillowEngine):
-        engine.convert(src, dst, quality=config.image_quality)
-    elif isinstance(engine, FFmpegEngine):
-        engine.convert_cancellable(
-            src,
-            dst,
-            audio_bitrate=config.audio_bitrate,
-            video_quality_preset=config.video_quality_preset,
-        )
-    else:
-        engine.convert(src, dst)
+    try:
+        if isinstance(engine, PillowEngine):
+            engine.convert(src, dst, quality=config.image_quality)
+        elif isinstance(engine, OcrEngine):
+            configured_ocr = engine.with_config(
+                language=config.ocr_language,
+                enhance_contrast=config.ocr_enhance_contrast,
+                provider=config.ocr_provider,
+                preprocess_mode=config.ocr_preprocess_mode,
+                ollama_base_url=config.ollama_base_url,
+                ollama_vision_model=config.ollama_vision_model,
+            )
+            configured_ocr.convert_cancellable(src, dst, cancel_event=cancel_event)
+        elif isinstance(engine, FFmpegEngine):
+            engine.convert_cancellable(
+                src,
+                dst,
+                cancel_event=cancel_event,
+                audio_bitrate=config.audio_bitrate,
+                video_quality_preset=config.video_quality_preset,
+            )
+        elif isinstance(engine, WebAudioEngine):
+            engine.convert_cancellable(
+                src,
+                dst,
+                cancel_event=cancel_event,
+                audio_bitrate=config.audio_bitrate,
+            )
+        else:
+            engine.convert_cancellable(src, dst, cancel_event=cancel_event)
+    finally:
+        _release_reserved_path(dst)
 
-    if rule.trash_original:
+    actual_dst = dst
+    if not actual_dst.is_file():
+        first_page = dst.with_name(f"{dst.stem}_s1{dst.suffix}")
+        if first_page.is_file():
+            actual_dst = first_page
+
+    if rule.trash_original and _output_verified(actual_dst):
         try:
             from send2trash import send2trash
 
             send2trash(str(src))
         except Exception as exc:
             _log.warning("WatchFolder could not trash %s: %s", src, exc)
-    return dst
+    return actual_dst
 
 
 class _WatchJobWorker(QThread):
@@ -190,7 +231,9 @@ class _WatchJobWorker(QThread):
                 break
             src_size = src.stat().st_size if src.is_file() else 0
             try:
-                dst = execute_watch_rule_on_file(src, rule, self._registry, self._config)
+                dst = execute_watch_rule_on_file(
+                    src, rule, self._registry, self._config, cancel_event=self._cancel
+                )
                 HistoryStore.append(src, dst, True, f"[Watch: {rule.name}]", src_size=src_size)
                 self.item_succeeded.emit(str(src), str(dst), rule.name)
             except Exception as exc:
@@ -258,7 +301,12 @@ class WatchFolderService(QObject):
 
     def _iter_rule_files(self, rule: WatchFolderRule) -> list[Path]:
         src_root = Path(rule.source_dir)
-        if not rule.enabled or not rule.source_dir or not src_root.is_dir():
+        if (
+            not rule.enabled
+            or not rule.source_dir
+            or not src_root.is_dir()
+            or rule.has_overlapping_output_dir()
+        ):
             return []
         src_resolved = src_root.resolve()
         out_root = rule.resolved_output_dir().resolve()

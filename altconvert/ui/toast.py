@@ -45,7 +45,9 @@ class InAppToast(QFrame):
         self._close_btn = QPushButton("×", self)
         self._close_btn.setFixedSize(24, 24)
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._close_btn.setStyleSheet("padding: 0; border: none; font-size: 15px;")
+        self._close_btn.setStyleSheet(
+            "background: transparent; padding: 0; border: none; font-size: 15px;"
+        )
         self._close_btn.clicked.connect(self.dismiss)
         lay.addWidget(self._close_btn)
 

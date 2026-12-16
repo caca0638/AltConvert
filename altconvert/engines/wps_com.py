@@ -92,7 +92,18 @@ class WpsComEngine(BaseEngine):
                 try:
                     safe_set_com_attr(app, "Visible", False)
                     safe_set_com_attr(app, "DisplayAlerts", 0)
-                    doc = app.Documents.Open(src_str, ReadOnly=True)
+                    safe_set_com_attr(app, "AutomationSecurity", 3)
+                    try:
+                        doc = app.Documents.Open(
+                            src_str,
+                            ConfirmConversions=False,
+                            ReadOnly=True,
+                            AddToRecentFiles=False,
+                            PasswordDocument="___altconvert_no_pw___",
+                            NoEncodingDialog=True,
+                        )
+                    except TypeError:
+                        doc = app.Documents.Open(src_str, ReadOnly=True)
                     if dst_ext == "pdf" and hasattr(doc, "ExportAsFixedFormat"):
                         doc.ExportAsFixedFormat(dst_str, 17)
                     elif hasattr(doc, "SaveAs2"):
@@ -113,7 +124,17 @@ class WpsComEngine(BaseEngine):
                 try:
                     safe_set_com_attr(app, "Visible", False)
                     safe_set_com_attr(app, "DisplayAlerts", False)
-                    doc = app.Workbooks.Open(src_str, ReadOnly=True)
+                    safe_set_com_attr(app, "AutomationSecurity", 3)
+                    try:
+                        doc = app.Workbooks.Open(
+                            src_str,
+                            UpdateLinks=0,
+                            ReadOnly=True,
+                            Password="___altconvert_no_pw___",
+                            IgnoreReadOnlyRecommended=True,
+                        )
+                    except TypeError:
+                        doc = app.Workbooks.Open(src_str, ReadOnly=True)
                     if dst_ext == "pdf":
                         doc.ExportAsFixedFormat(0, dst_str)
                     else:
@@ -127,7 +148,17 @@ class WpsComEngine(BaseEngine):
             if src_ext in PPT_INPUTS and self._wpp_progid and dst_ext in PPT_FORMAT_CODES:
                 app = win32com.client.DispatchEx(self._wpp_progid)
                 try:
-                    doc = app.Presentations.Open(src_str, WithWindow=False)
+                    safe_set_com_attr(app, "DisplayAlerts", 1)
+                    safe_set_com_attr(app, "AutomationSecurity", 3)
+                    try:
+                        doc = app.Presentations.Open(
+                            src_str,
+                            ReadOnly=True,
+                            Untitled=False,
+                            WithWindow=False,
+                        )
+                    except TypeError:
+                        doc = app.Presentations.Open(src_str, WithWindow=False)
                     doc.SaveAs(dst_str, PPT_FORMAT_CODES[dst_ext])
                 finally:
                     safe_close_com(doc, app, save_changes=None)

@@ -2,13 +2,16 @@
 ; Copyright (C) 2026 Çağatay Kendir — Licensed under AGPL-3.0-or-later
 
 #define MyAppName "AltConvert"
-#define MyAppVersion "1.6.1"
+#ifndef MyAppVersion
+#define MyAppVersion "1.6.2"
+#endif
 #define MyAppPublisher "Çağatay Kendir"
 #define MyAppURL "https://github.com/caca0638/AltConvert"
 #define MyAppExeName "AltConvert.exe"
 
 [Setup]
 AppId={{7E8B4D21-9A14-4C3A-B25F-1F5E8C3B9D41}
+AppMutex=AltConvert_SingleInstance_Mutex
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -51,6 +54,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AltConvert"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "AltConvert"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "context-menu install"; Flags: runhidden waituntilterminated; Tasks: contextmenu

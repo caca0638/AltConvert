@@ -172,7 +172,7 @@ class EngineInstallWorker(QThread):
         elif self.engine_id in ("tesseract", "ocr"):
             self._install_tesseract()
         else:
-            self.finished_install.emit(False, f"Bilinmeyen motor: {self.engine_id}")
+            self.finished_install.emit(False, t("dl.err_unknown_engine", engine=self.engine_id))
 
     def _install_web_audio(self) -> None:
         from altconvert.engines.ffmpeg_engine import find_ffmpeg_executable
@@ -184,7 +184,7 @@ class EngineInstallWorker(QThread):
             yt_exe = yt_dir / "yt-dlp.exe"
             part = yt_dir / "yt-dlp.exe.part"
             try:
-                self.progress.emit(10, "yt-dlp indiriliyor...")
+                self.progress.emit(10, t("dl.prog_ytdlp"))
                 _validate_download_url(YTDLP_EXE_URL)
                 req = urllib.request.Request(
                     YTDLP_EXE_URL,
@@ -206,29 +206,27 @@ class EngineInstallWorker(QThread):
                             break
                         downloaded += len(chunk)
                         if downloaded > _MAX_TOOL_DOWNLOAD_BYTES:
-                            raise ValueError("İndirme boyut sınırı aşıldı.")
+                            raise ValueError(t("dl.err_size_limit"))
                         out_f.write(chunk)
                         hasher.update(chunk)
                         if total_size > 0:
                             pct = min(90, max(10, int(downloaded * 85 / total_size)))
-                            self.progress.emit(pct, "yt-dlp indiriliyor...")
+                            self.progress.emit(pct, t("dl.prog_ytdlp"))
                 if self._cancel_event.is_set():
                     part.unlink(missing_ok=True)
-                    self.finished_install.emit(False, "yt-dlp indirmesi iptal edildi.")
+                    self.finished_install.emit(False, t("dl.cancelled", name="yt-dlp"))
                     return
                 actual_sha = hasher.hexdigest().lower()
                 expected_sha = _fetch_expected_sha256(YTDLP_SUMS_URL, "yt-dlp.exe")
                 if expected_sha and actual_sha != expected_sha:
                     part.unlink(missing_ok=True)
-                    self.finished_install.emit(
-                        False, "yt-dlp SHA-256 doğrulaması başarısız oldu; kurulum durduruldu."
-                    )
+                    self.finished_install.emit(False, t("dl.err_sha256", name="yt-dlp"))
                     return
                 _log.info("Downloaded yt-dlp.exe (%d bytes, sha256=%s)", downloaded, actual_sha)
                 part.replace(yt_exe)
             except Exception as exc:
                 part.unlink(missing_ok=True)
-                self.finished_install.emit(False, f"yt-dlp indirilemedi: {exc}")
+                self.finished_install.emit(False, t("dl.err_download", name="yt-dlp", err=exc))
                 return
 
         if find_ffmpeg_executable() is None:
@@ -237,8 +235,8 @@ class EngineInstallWorker(QThread):
                 self.finished_install.emit(False, msg)
                 return
 
-        self.progress.emit(100, "Tamamlandı.")
-        self.finished_install.emit(True, "yt-dlp ve FFmpeg (Link → MP3) başarıyla kuruldu.")
+        self.progress.emit(100, t("dl.done_short"))
+        self.finished_install.emit(True, t("dl.ok_web_audio"))
 
     def _install_ffmpeg(self) -> tuple[bool, str]:
         target_dir = get_tools_dir() / "ffmpeg"
@@ -247,7 +245,7 @@ class EngineInstallWorker(QThread):
             with tempfile.TemporaryDirectory(prefix="altconvert_ff_") as tmp:
                 part_path = Path(tmp) / "ffmpeg.zip.part"
                 zip_path = Path(tmp) / "ffmpeg.zip"
-                self.progress.emit(5, "FFmpeg indiriliyor...")
+                self.progress.emit(5, t("dl.prog_ffmpeg"))
                 _validate_download_url(FFMPEG_ZIP_URL)
                 req = urllib.request.Request(
                     FFMPEG_ZIP_URL,
@@ -263,25 +261,25 @@ class EngineInstallWorker(QThread):
                     total_size = int(total_hdr) if total_hdr and total_hdr.isdigit() else 0
                     while True:
                         if self._cancel_event.is_set():
-                            return False, "FFmpeg indirmesi iptal edildi."
+                            return False, t("dl.cancelled", name="FFmpeg")
                         chunk = resp.read(65_536)
                         if not chunk:
                             break
                         downloaded += len(chunk)
                         if downloaded > _MAX_TOOL_DOWNLOAD_BYTES:
-                            return False, "FFmpeg arşivi maksimum boyut sınırını aştı."
+                            return False, t("dl.err_size_limit")
                         out_f.write(chunk)
                         hasher.update(chunk)
                         if total_size > 0:
                             pct = min(80, max(5, int(downloaded * 80 / total_size)))
-                            self.progress.emit(pct, "FFmpeg indiriliyor...")
+                            self.progress.emit(pct, t("dl.prog_ffmpeg"))
 
                 actual_sha = hasher.hexdigest().lower()
                 expected_sha = _fetch_expected_sha256(
                     FFMPEG_SHA256_URL, "ffmpeg-release-essentials.zip"
                 )
                 if expected_sha and actual_sha != expected_sha:
-                    return False, "FFmpeg SHA-256 doğrulaması başarısız oldu; kurulum durduruldu."
+                    return False, t("dl.err_sha256", name="FFmpeg")
                 part_path.replace(zip_path)
                 _log.info(
                     "Downloaded FFmpeg archive (%d bytes, sha256=%s)",
@@ -289,13 +287,13 @@ class EngineInstallWorker(QThread):
                     actual_sha,
                 )
 
-                self.progress.emit(85, "FFmpeg çıkarılıyor...")
+                self.progress.emit(85, t("dl.prog_extract_ffmpeg"))
                 out_exe = target_dir / "ffmpeg.exe"
                 tmp_exe = target_dir / "ffmpeg.exe.part"
                 extracted = False
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     if zf.testzip() is not None:
-                        return False, "İndirilen FFmpeg arşivi bozuk."
+                        return False, t("dl.err_corrupt_archive", name="FFmpeg")
                     for member in zf.namelist():
                         norm_member = member.replace("\\", "/")
                         if norm_member.startswith("/") or ".." in norm_member.split("/"):
@@ -307,24 +305,21 @@ class EngineInstallWorker(QThread):
                             extracted = True
                             break
                 if extracted and out_exe.is_file():
-                    self.progress.emit(100, "Tamamlandı.")
-                    return True, "FFmpeg başarıyla kuruldu."
+                    self.progress.emit(100, t("dl.done_short"))
+                    return True, t("dl.ok_installed", name="FFmpeg")
                 tmp_exe.unlink(missing_ok=True)
-                return False, "Arşiv içinde ffmpeg.exe bulunamadı."
+                return False, t("dl.err_ffmpeg_missing")
         except Exception as exc:
             _log.exception("FFmpeg install failed")
-            return False, f"FFmpeg indirilemedi: {exc}"
+            return False, t("dl.err_download", name="FFmpeg", err=exc)
 
     def _install_libreoffice(self) -> None:
         winget = shutil.which("winget")
         if not winget:
-            self.finished_install.emit(
-                False,
-                "winget bulunamadı. Lütfen LibreOffice'i libreoffice.org üzerinden kurun.",
-            )
+            self.finished_install.emit(False, t("dl.err_no_winget_lo"))
             return
         try:
-            self.progress.emit(20, "LibreOffice winget ile kuruluyor (birkaç dakika sürebilir)...")
+            self.progress.emit(20, t("dl.prog_winget", name="LibreOffice"))
             rc, out_txt, err_txt, cancelled, timed_out = _run_winget_command(
                 [
                     winget,
@@ -339,31 +334,25 @@ class EngineInstallWorker(QThread):
                 self._cancel_event,
             )
             if cancelled:
-                self.finished_install.emit(False, "LibreOffice kurulumu iptal edildi.")
+                self.finished_install.emit(False, t("dl.cancelled", name="LibreOffice"))
             elif timed_out:
-                self.finished_install.emit(False, "LibreOffice kurulumu zaman aşımına uğradı.")
+                self.finished_install.emit(False, t("dl.err_timeout", name="LibreOffice"))
             elif rc == 0:
-                self.progress.emit(100, "LibreOffice kuruldu.")
-                self.finished_install.emit(True, "LibreOffice başarıyla kuruldu.")
+                self.progress.emit(100, t("dl.done_short"))
+                self.finished_install.emit(True, t("dl.ok_installed", name="LibreOffice"))
             else:
                 msg = (err_txt or out_txt or "").strip()
-                self.finished_install.emit(False, f"winget kurulumu başarısız: {msg}")
+                self.finished_install.emit(False, t("dl.err_winget", err=msg))
         except Exception as exc:
-            self.finished_install.emit(False, f"LibreOffice kurulamadı: {exc}")
+            self.finished_install.emit(False, t("dl.err_install", name="LibreOffice", err=exc))
 
     def _install_tesseract(self) -> None:
         winget = shutil.which("winget")
         if not winget:
-            self.finished_install.emit(
-                False,
-                "winget bulunamadı. Lütfen Tesseract OCR'ı GitHub üzerinden kurun:\n"
-                "https://github.com/UB-Mannheim/tesseract/wiki",
-            )
+            self.finished_install.emit(False, t("dl.err_no_winget_tess"))
             return
         try:
-            self.progress.emit(
-                20, "Tesseract OCR winget ile kuruluyor (birkaç dakika sürebilir)..."
-            )
+            self.progress.emit(20, t("dl.prog_winget", name="Tesseract OCR"))
             rc, out_txt, err_txt, cancelled, timed_out = _run_winget_command(
                 [
                     winget,
@@ -378,17 +367,17 @@ class EngineInstallWorker(QThread):
                 self._cancel_event,
             )
             if cancelled:
-                self.finished_install.emit(False, "Tesseract OCR kurulumu iptal edildi.")
+                self.finished_install.emit(False, t("dl.cancelled", name="Tesseract OCR"))
             elif timed_out:
-                self.finished_install.emit(False, "Tesseract OCR kurulumu zaman aşımına uğradı.")
+                self.finished_install.emit(False, t("dl.err_timeout", name="Tesseract OCR"))
             elif rc == 0:
-                self.progress.emit(100, "Tesseract OCR kuruldu.")
-                self.finished_install.emit(True, "Tesseract OCR başarıyla kuruldu.")
+                self.progress.emit(100, t("dl.done_short"))
+                self.finished_install.emit(True, t("dl.ok_installed", name="Tesseract OCR"))
             else:
                 msg = (err_txt or out_txt or "").strip()
-                self.finished_install.emit(False, f"winget kurulumu başarısız: {msg}")
+                self.finished_install.emit(False, t("dl.err_winget", err=msg))
         except Exception as exc:
-            self.finished_install.emit(False, f"Tesseract OCR kurulamadı: {exc}")
+            self.finished_install.emit(False, t("dl.err_install", name="Tesseract OCR", err=exc))
 
 
 def prompt_and_install_engine(
@@ -410,31 +399,15 @@ def prompt_and_install_engine(
 
     try:
         names = {
-            "ffmpeg": (
-                "FFmpeg",
-                "Uygulama veri klasörüne (~30 MB) taşınabilir olarak indirilsin mi?",
-            ),
-            "web_audio": (
-                "yt-dlp ve FFmpeg (Link → MP3)",
-                "YouTube/web linklerinden MP3 çıkarmak için yt-dlp ve FFmpeg yerel "
-                "araç klasörüne indirilsin mi?",
-            ),
-            "libreoffice": (
-                "LibreOffice",
-                "Sistemde Office/WPS bulunamadı. LibreOffice winget ile kurulsun mu?",
-            ),
-            "ocr": (
-                "Tesseract OCR",
-                "Gelişmiş optik karakter tanıma için Tesseract OCR winget ile kurulsun mu?",
-            ),
-            "tesseract": (
-                "Tesseract OCR",
-                "Gelişmiş optik karakter tanıma için Tesseract OCR winget ile kurulsun mu?",
-            ),
+            "ffmpeg": ("FFmpeg", t("dl.ask_ffmpeg")),
+            "web_audio": ("yt-dlp & FFmpeg (Link → MP3)", t("dl.ask_web_audio")),
+            "libreoffice": ("LibreOffice", t("dl.ask_libreoffice")),
+            "ocr": ("Tesseract OCR", t("dl.ask_tesseract")),
+            "tesseract": ("Tesseract OCR", t("dl.ask_tesseract")),
         }
         title, body = names.get(
             engine_id,
-            (engine_id, f"{engine_id} motoru kurulsun mu?"),
+            (engine_id, t("dl.ask_generic", engine=engine_id)),
         )
 
         reply = QMessageBox.question(
@@ -448,8 +421,10 @@ def prompt_and_install_engine(
                 _install_active = False
             return
 
-        dlg = QProgressDialog(f"{title} hazırlanıyor...", "İptal", 0, 100, parent)
-        dlg.setWindowTitle(f"{title} Kurulumu")
+        dlg = QProgressDialog(
+            t("dl.preparing", name=title), t("convert.cancel"), 0, 100, parent
+        )
+        dlg.setWindowTitle(t("dl.progress_title", name=title))
         dlg.setAutoClose(True)
         dlg.show()
 

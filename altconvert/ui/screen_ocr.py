@@ -6,6 +6,7 @@ from PIL import Image
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QGuiApplication,
     QImage,
     QKeyEvent,
@@ -135,13 +136,21 @@ class ScreenCaptureOverlay(QWidget):
             painter.drawRect(sel)
 
             badge = f"{sel.width()} × {sel.height()} px"
-            badge_rect = QRect(sel.left(), max(4, sel.top() - 26), 130, 22)
+            badge_w = 132
+            badge_x = max(4, min(sel.left(), self.width() - badge_w - 4))
+            badge_y = max(4, sel.top() - 26)
+            badge_rect = QRect(badge_x, badge_y, badge_w, 22)
             painter.fillRect(badge_rect, QColor(15, 23, 42, 220))
             painter.setPen(QColor(248, 250, 252))
             painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge)
         else:
             painter.fillRect(self.rect(), dim)
-            hint_rect = QRect(0, 24, self.width(), 32)
+            scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            if scr is not None:
+                local_scr = scr.geometry().translated(-self._virtual_rect.topLeft())
+                hint_rect = QRect(local_scr.left(), local_scr.top() + 24, local_scr.width(), 32)
+            else:
+                hint_rect = QRect(0, 24, self.width(), 32)
             painter.setPen(QColor(248, 250, 252))
             painter.drawText(
                 hint_rect,

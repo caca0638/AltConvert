@@ -92,6 +92,18 @@ def _atomic_save_pdf(doc, dst: Path, **save_kwargs) -> None:
         raise
 
 
+def _non_colliding_pdf_path(output_dir: Path, base_name: str) -> Path:
+    """Avoid silently overwriting existing split outputs in output_dir."""
+    cand = output_dir / f"{base_name}.pdf"
+    if not cand.exists():
+        return cand
+    for idx in range(1, 10_000):
+        numbered = output_dir / f"{base_name} ({idx}).pdf"
+        if not numbered.exists():
+            return numbered
+    return cand
+
+
 def split_pdf(
     src: Path,
     output_dir: Path,
@@ -125,7 +137,7 @@ def split_pdf(
             try:
                 for idx in indices:
                     out_doc.insert_pdf(doc, from_page=idx, to_page=idx)
-                dst = output_dir / f"{src.stem}_pages.pdf"
+                dst = _non_colliding_pdf_path(output_dir, f"{src.stem}_pages")
                 _atomic_save_pdf(out_doc, dst, garbage=3, deflate=True)
                 outputs.append(dst)
             finally:
@@ -144,7 +156,7 @@ def split_pdf(
                     if start == end
                     else f"_part{part_num:02d}_p{start + 1}-{end + 1}"
                 )
-                dst = output_dir / f"{src.stem}{suffix}.pdf"
+                dst = _non_colliding_pdf_path(output_dir, f"{src.stem}{suffix}")
                 _atomic_save_pdf(out_doc, dst, garbage=3, deflate=True)
                 outputs.append(dst)
             finally:

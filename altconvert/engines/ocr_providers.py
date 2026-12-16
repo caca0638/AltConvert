@@ -72,11 +72,24 @@ _CLEANUP_SYSTEM_PROMPT_TR = (
 )
 
 
-def normalize_ollama_url(raw_url: str | None) -> str:
-    """Normalize Ollama HTTP base URL safely."""
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def normalize_ollama_url(raw_url: str | None, *, allow_remote: bool = False) -> str:
+    """Normalize Ollama HTTP base URL safely, restricting to loopback by default."""
+    from urllib.parse import urlparse
+
     url = (raw_url or DEFAULT_OLLAMA_URL).strip().rstrip("/")
+    if not url:
+        return DEFAULT_OLLAMA_URL
     if not url.startswith(("http://", "https://")):
         url = f"http://{url}"
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        return DEFAULT_OLLAMA_URL
+    if not allow_remote and host not in _LOOPBACK_HOSTS:
+        return DEFAULT_OLLAMA_URL
     return url
 
 

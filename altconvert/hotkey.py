@@ -198,6 +198,11 @@ class AltHoldStateMachine:
             self._timer.cancel()
             self._timer = None
 
+    def cancel_menu_active(self) -> None:
+        """Reset menu_active when UI decides not to open the radial menu."""
+        with self._lock:
+            self._menu_active = False
+
     def stop(self) -> None:
         with self._lock:
             self._alt_down = False
@@ -233,6 +238,9 @@ class GlobalAltWatcher(QObject):
             on_release=self.alt_released.emit,
             on_cancel=self.alt_cancelled.emit,
         )
+
+    def cancel_menu_active(self) -> None:
+        self._state.cancel_menu_active()
 
     def set_hold_ms(self, hold_ms: int) -> None:
         self._state.hold_ms = max(150, min(1500, int(hold_ms)))

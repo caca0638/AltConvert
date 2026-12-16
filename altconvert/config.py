@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,8 @@ VALID_OUTPUT_MODES = {"same", "subfolder", "custom"}
 VALID_RADIAL_PACKS = {"default", "photo", "office", "media"}
 VALID_SCREEN_OCR_HOTKEYS = {"Alt+Shift+T", "Ctrl+Shift+T", "Ctrl+Alt+O", "none"}
 MAX_HISTORY_ENTRIES = 50
+_SAFE_OCR_LANG_RE = re.compile(r"^[A-Za-z0-9_+-]{1,32}$")
+_HISTORY_LOCK = threading.RLock()
 
 
 def get_app_data_dir() -> Path:
@@ -217,7 +220,12 @@ class AppConfig:
         if pack not in VALID_RADIAL_PACKS:
             pack = "default"
 
-        ocr_lang = str(data.get("ocr_language", "auto") or "auto").strip() or "auto"
+        raw_ocr_lang = str(data.get("ocr_language", "auto") or "auto").strip()
+        ocr_lang = (
+            raw_ocr_lang
+            if raw_ocr_lang and _SAFE_OCR_LANG_RE.fullmatch(raw_ocr_lang)
+            else "auto"
+        )
         raw_ocr_provider = str(data.get("ocr_provider", "auto") or "auto").strip().lower()
         if raw_ocr_provider not in VALID_OCR_PROVIDERS:
             raw_ocr_provider = "auto"
@@ -342,35 +350,36 @@ class HistoryEntry:
 
 
 class HistoryStore:
-    """Persistent store for recent conversion records."""
+    """Persistent store for recent conversion records (thread-safe)."""
 
     @classmethod
     def load(cls, path: Path | None = None) -> list[HistoryEntry]:
-        target = path or get_history_path()
-        if not target.exists():
-            return []
-        try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
-            if not isinstance(raw, list):
+        with _HISTORY_LOCK:
+            target = path or get_history_path()
+            if not target.exists():
                 return []
-            entries: list[HistoryEntry] = []
-            for item in raw[:MAX_HISTORY_ENTRIES]:
-                if not isinstance(item, dict):
-                    continue
-                entries.append(
-                    HistoryEntry(
-                        timestamp=str(item.get("timestamp", "")),
-                        src=str(item.get("src", "")),
-                        dst=str(item.get("dst", "")),
-                        ok=bool(item.get("ok", False)),
-                        message=str(item.get("message", "")),
-                        src_size=int(item.get("src_size", 0) or 0),
-                        dst_size=int(item.get("dst_size", 0) or 0),
+            try:
+                raw = json.loads(target.read_text(encoding="utf-8"))
+                if not isinstance(raw, list):
+                    return []
+                entries: list[HistoryEntry] = []
+                for item in raw[:MAX_HISTORY_ENTRIES]:
+                    if not isinstance(item, dict):
+                        continue
+                    entries.append(
+                        HistoryEntry(
+                            timestamp=str(item.get("timestamp", "")),
+                            src=str(item.get("src", "")),
+                            dst=str(item.get("dst", "")),
+                            ok=bool(item.get("ok", False)),
+                            message=str(item.get("message", "")),
+                            src_size=int(item.get("src_size", 0) or 0),
+                            dst_size=int(item.get("dst_size", 0) or 0),
+                        )
                     )
-                )
-            return entries
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            return []
+                return entries
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                return []
 
     @classmethod
     def append(
@@ -382,25 +391,26 @@ class HistoryStore:
         path: Path | None = None,
         src_size: int | None = None,
     ) -> HistoryEntry:
-        resolved_src_size = (
-            max(0, int(src_size))
-            if src_size is not None
-            else (src.stat().st_size if isinstance(src, Path) and src.is_file() else 0)
-        )
-        dst_size = dst.stat().st_size if dst is not None and dst.is_file() else 0
-        entry = HistoryEntry(
-            timestamp=datetime.now().strftime("%H:%M:%S"),
-            src=str(src),
-            dst=str(dst) if dst is not None else "",
-            ok=ok,
-            message=message,
-            src_size=resolved_src_size,
-            dst_size=dst_size,
-        )
-        entries = cls.load(path=path)
-        entries.insert(0, entry)
-        cls.save_all(entries[:MAX_HISTORY_ENTRIES], path=path)
-        return entry
+        with _HISTORY_LOCK:
+            resolved_src_size = (
+                max(0, int(src_size))
+                if src_size is not None
+                else (src.stat().st_size if isinstance(src, Path) and src.is_file() else 0)
+            )
+            dst_size = dst.stat().st_size if dst is not None and dst.is_file() else 0
+            entry = HistoryEntry(
+                timestamp=datetime.now().strftime("%H:%M:%S"),
+                src=str(src),
+                dst=str(dst) if dst is not None else "",
+                ok=ok,
+                message=message,
+                src_size=resolved_src_size,
+                dst_size=dst_size,
+            )
+            entries = cls.load(path=path)
+            entries.insert(0, entry)
+            cls.save_all(entries[:MAX_HISTORY_ENTRIES], path=path)
+            return entry
 
     @classmethod
     def append_many(
@@ -411,36 +421,39 @@ class HistoryStore:
         """Append multiple history records in one atomic read-modify-write."""
         if not records:
             return []
-        now = datetime.now().strftime("%H:%M:%S")
-        created: list[HistoryEntry] = []
-        for src, dst, ok, message, src_size in records:
-            resolved_src_size = (
-                max(0, int(src_size))
-                if src_size is not None
-                else (src.stat().st_size if isinstance(src, Path) and src.is_file() else 0)
-            )
-            dst_size = dst.stat().st_size if dst is not None and dst.is_file() else 0
-            created.append(
-                HistoryEntry(
-                    timestamp=now,
-                    src=str(src),
-                    dst=str(dst) if dst is not None else "",
-                    ok=ok,
-                    message=message,
-                    src_size=resolved_src_size,
-                    dst_size=dst_size,
+        with _HISTORY_LOCK:
+            now = datetime.now().strftime("%H:%M:%S")
+            created: list[HistoryEntry] = []
+            for src, dst, ok, message, src_size in records:
+                resolved_src_size = (
+                    max(0, int(src_size))
+                    if src_size is not None
+                    else (src.stat().st_size if isinstance(src, Path) and src.is_file() else 0)
                 )
-            )
-        entries = list(reversed(created)) + cls.load(path=path)
-        cls.save_all(entries[:MAX_HISTORY_ENTRIES], path=path)
-        return created
+                dst_size = dst.stat().st_size if dst is not None and dst.is_file() else 0
+                created.append(
+                    HistoryEntry(
+                        timestamp=now,
+                        src=str(src),
+                        dst=str(dst) if dst is not None else "",
+                        ok=ok,
+                        message=message,
+                        src_size=resolved_src_size,
+                        dst_size=dst_size,
+                    )
+                )
+            entries = list(reversed(created)) + cls.load(path=path)
+            cls.save_all(entries[:MAX_HISTORY_ENTRIES], path=path)
+            return created
 
     @classmethod
     def clear(cls, path: Path | None = None) -> None:
-        cls.save_all([], path=path)
+        with _HISTORY_LOCK:
+            cls.save_all([], path=path)
 
     @classmethod
     def save_all(cls, entries: list[HistoryEntry], path: Path | None = None) -> None:
-        target = path or get_history_path()
-        payload = [asdict(e) for e in entries[:MAX_HISTORY_ENTRIES]]
-        _atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False))
+        with _HISTORY_LOCK:
+            target = path or get_history_path()
+            payload = [asdict(e) for e in entries[:MAX_HISTORY_ENTRIES]]
+            _atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False))

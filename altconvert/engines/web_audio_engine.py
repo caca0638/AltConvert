@@ -66,6 +66,7 @@ class WebAudioEngine(BaseEngine):
         src: Path,
         dst: Path,
         cancel_event: threading.Event | None = None,
+        audio_bitrate: str = "192k",
     ) -> None:
         if not src.is_file():
             raise ConversionError(f"Kaynak dosya bulunamadı: {src}")
@@ -73,7 +74,9 @@ class WebAudioEngine(BaseEngine):
         if ext != "url":
             raise ConversionError(f"Desteklenmeyen web ses kaynağı: {src.name}")
         target_url = extract_url_from_shortcut(src)
-        self.convert_url_to_mp3(target_url, dst, cancel_event=cancel_event)
+        self.convert_url_to_mp3(
+            target_url, dst, cancel_event=cancel_event, audio_bitrate=audio_bitrate
+        )
 
     def convert_url_to_mp3(
         self,

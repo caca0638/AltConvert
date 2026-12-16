@@ -3,6 +3,19 @@
 All notable changes to **AltConvert** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.2] - 2026-12-16
+
+### Security
+- **WinRT OCR PowerShell Injection Hardening:** Replaced inline PowerShell `-Command` string interpolation with subprocess environment variable passing (`ALTCONVERT_OCR_LANG` / `ALTCONVERT_OCR_PATHS`) and strict `ocr_language` allowlist validation (`^[A-Za-z0-9_+-]{1,32}$`), preventing PowerShell 5.1 Unicode curly-quote command injection.
+- **Local Ollama Loopback Enforcement:** Restricted `ollama_base_url` to loopback hosts (`127.0.0.1`, `localhost`, `::1`) by default so imported/untrusted config files cannot redirect OCR images or text to remote servers.
+
+### Fixed
+- **Dark & Light Theme Rendering:** Added `build_app_palette()` and explicit stylesheet rules for `QScrollArea > QWidget > QWidget`, `QDialog`, `QMessageBox`, `QProgressDialog`, `QTextBrowser`, and `QSplitter::handle`, eliminating Light Mode black scroll areas and unreadable Dark Mode dialogs/AI diffs.
+- **Frozen CLI Pipe Output & Argument Safety:** Fixed `--windowed` `AltConvert.exe` stdout/stderr redirection (`GetFileType` + `msvcrt.open_osfhandle`) so piped CLI calls (`$out = & .\AltConvert.exe --version`) capture full UTF-8 output; prevented missing local files (e.g. `missing.docx`) from being misparsed as web URLs; added `--merge --overwrite` input-collision guard and validated `image-tools` numeric flags.
+- **Engines & Pipelines Reliability:** Fixed 64-bit Win32 `ctypes` signatures (`GetFileAttributesW`, `FindWindowExW`, `CreateMutexW`), Pandas 3 `StringDtype` + duplicate-column Excel XML sanitization, Image Tools EXIF double-rotation and `"P"`/`"I;16"` handling, PDF 220 DPI compression + alpha preservation, FFmpeg odd-dimension H.264 scaling + handle cleanup, multi-page PDF→image pipeline outputs, and `split_pdf` filename collisions.
+- **OCR Studio, Tools Hub & Queue UX:** Fixed multi-region OCR overwriting previous regions when Append is unchecked, in-place Custom Profile updates (with a dedicated **New Profile** action) to stop profile duplication, queue row-delete preview ordering and completed-row `show_pair` preservation, Qt `&` mnemonic escaping (`Save & Apply Settings`, `Image & Privacy`), `900×620` narrow-window layouts, confirmation prompts for Clear History / Reset Settings, and Watch Folder overlap/cancellation/missing-profile guards.
+- **3-Language Localization & Packaging:** Localized engine downloader dialogs and Explorer context-menu registration across `tr`/`en`/`es`, fixed EN/ES button-message mismatches, added `AppMutex` and unconditional autostart uninstall cleanup in `AltConvert.iss`, and isolated `LOCALAPPDATA`/`APPDATA` automatically in `tests/conftest.py`.
+
 ## [1.6.1] - 2026-12-16
 
 ### Fixed

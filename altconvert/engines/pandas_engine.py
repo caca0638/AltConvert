@@ -33,12 +33,14 @@ def _read_json_smart(pd, src: Path):
 def _prepare_df_for_excel(pd, df):
     """Strip Excel-incompatible timezones and XML-illegal control characters."""
     out = df.copy()
-    for col in out.columns:
-        series = out[col]
+    for idx in range(out.shape[1]):
+        series = out.iloc[:, idx]
         if isinstance(series.dtype, pd.DatetimeTZDtype):
-            out[col] = series.dt.tz_localize(None)
-        elif series.dtype == object:
-            out[col] = series.map(
+            out.iloc[:, idx] = series.dt.tz_localize(None)
+        elif pd.api.types.is_string_dtype(series.dtype) or pd.api.types.is_object_dtype(
+            series.dtype
+        ):
+            out.iloc[:, idx] = series.map(
                 lambda v: _XML_ILLEGAL_RE.sub("", v) if isinstance(v, str) else v
             )
     return out

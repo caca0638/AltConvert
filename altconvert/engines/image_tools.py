@@ -107,6 +107,21 @@ def _atomic_save_image(
         raise ConversionError(f"Desteklenmeyen hedef görsel formatı: {ext}")
 
     save_img = img
+    # Normalize 16-bit / float grayscale images to 8-bit so JPEG/PNG/WebP/BMP do not turn white.
+    if save_img.mode in {"I;16", "I;16L", "I;16B", "I", "F"}:
+        extrema = save_img.getextrema()
+        if (
+            isinstance(extrema, tuple)
+            and len(extrema) == 2
+            and isinstance(extrema[0], (int, float))
+            and isinstance(extrema[1], (int, float))
+        ):
+            lo, hi = float(extrema[0]), float(extrema[1])
+        else:
+            lo, hi = 0.0, 255.0
+        scale = 255.0 / (hi - lo) if hi > lo else 1.0
+        save_img = save_img.point(lambda p: max(0, min(255, int((p - lo) * scale)))).convert("L")
+
     if fmt in {"JPEG", "BMP"} and save_img.mode not in {"RGB", "L"}:
         if save_img.mode in {"RGBA", "LA"} or "transparency" in save_img.info:
             bg = Image.new("RGB", save_img.size, (255, 255, 255))
@@ -117,10 +132,20 @@ def _atomic_save_image(
             save_img = save_img.convert("RGB")
 
     # Rebuild a brand-new pixel image when stripping metadata so zero EXIF/XMP/PNG info survives.
+    # Uses C-level tobytes()/frombytes() instead of list(getdata()) to avoid GB-scale RAM spikes.
     if strip_metadata:
-        clean = Image.new(save_img.mode, save_img.size)
-        clean.putdata(list(save_img.getdata()))
-        save_img = clean
+        if save_img.mode == "P":
+            if "transparency" in save_img.info:
+                src_clean = save_img.convert("RGBA")
+                save_img = Image.frombytes(src_clean.mode, src_clean.size, src_clean.tobytes())
+            else:
+                pal = save_img.getpalette()
+                clean = Image.frombytes("P", save_img.size, save_img.tobytes())
+                if pal:
+                    clean.putpalette(pal)
+                save_img = clean
+        else:
+            save_img = Image.frombytes(save_img.mode, save_img.size, save_img.tobytes())
 
     save_kwargs: dict[str, object] = {}
     q = max(40, min(100, int(quality)))
@@ -174,10 +199,20 @@ def process_image(
 
     try:
         with Image.open(src) as raw_img:
-            raw_exif = raw_img.info.get("exif")
-            # Bake EXIF orientation into pixels before stripping metadata so photos stay upright.
+            # Bake EXIF orientation into pixels so photos stay upright, and reset Orientation=1
+            # on preserved EXIF bytes to prevent viewers from double-rotating the saved image.
             img: Image.Image = ImageOps.exif_transpose(raw_img)
             img.load()
+            preserved_exif: bytes | None = None
+            if not strip_metadata:
+                try:
+                    exif_obj = img.getexif()
+                    if exif_obj:
+                        exif_obj[274] = 1
+                        preserved_exif = exif_obj.tobytes()
+                except Exception:
+                    raw_exif = img.info.get("exif")
+                    preserved_exif = raw_exif if isinstance(raw_exif, bytes) else None
 
             w, h = img.size
             pct = max(5, min(400, int(scale_percent or 100)))
@@ -201,7 +236,7 @@ def process_image(
                 dst,
                 quality=quality,
                 strip_metadata=strip_metadata,
-                orig_exif=raw_exif if isinstance(raw_exif, bytes) else None,
+                orig_exif=preserved_exif,
             )
             return w, h
     except ConversionError:

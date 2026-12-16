@@ -35,6 +35,7 @@ CLI_COMMANDS = {
     "version",
     "--version",
     "-V",
+    "-v",
     "--help",
     "-h",
 }
@@ -42,19 +43,50 @@ CLI_COMMANDS = {
 
 def acquire_single_instance_mutex() -> int | None:
     """Acquire a Windows named mutex; return handle or None if already running."""
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.CreateMutexW(None, False, "AltConvert_SingleInstance_Mutex")
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_mutex = kernel32.CreateMutexW
+    create_mutex.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    create_mutex.restype = ctypes.c_void_p
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [ctypes.c_void_p]
+    close_handle.restype = wintypes.BOOL
+
+    handle = create_mutex(None, False, "AltConvert_SingleInstance_Mutex")
     if not handle:
         return None
-    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
-        kernel32.CloseHandle(handle)
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        close_handle(ctypes.c_void_p(handle))
         return None
-    return handle
+    return int(handle)
+
+
+def _close_win_handle(handle: int | None) -> None:
+    if not handle:
+        return
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [ctypes.c_void_p]
+    close_handle.restype = wintypes.BOOL
+    close_handle(ctypes.c_void_p(handle))
 
 
 def _bring_existing_window_to_front() -> bool:
     """Try to locate an already-open AltConvert window and bring it to foreground."""
-    user32 = ctypes.windll.user32
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
     found_hwnd = 0
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -73,8 +105,8 @@ def _bring_existing_window_to_front() -> bool:
     if not found_hwnd:
         return False
     sw_restore = 9
-    user32.ShowWindow(found_hwnd, sw_restore)
-    user32.SetForegroundWindow(found_hwnd)
+    user32.ShowWindow(ctypes.c_void_p(found_hwnd), sw_restore)
+    user32.SetForegroundWindow(ctypes.c_void_p(found_hwnd))
     return True
 
 
@@ -98,8 +130,16 @@ class AltConvertApp:
         if self.config.start_with_windows:
             set_windows_startup(True)
 
+        # Start single-instance IPC early so multi-file Explorer context-menu launches connect
+        # immediately without timing out during engine probing.
+        self.ipc_server = SingleInstanceServer()
+        self.ipc_server.start()
+        self._pending_ipc_files: list[Path] = []
+        self._main_window_ready = False
+
         self.registry = create_default_registry()
         self._sync_registry_ocr_config()
+        self.registry.refresh()
         self.menu = RadialMenu()
         self.menu.set_theme(self.config.theme)
 
@@ -125,9 +165,9 @@ class AltConvertApp:
         )
         atexit.register(self.watcher.stop)
 
-        self.ipc_server = SingleInstanceServer()
         self.ipc_server.files_received.connect(self._on_ipc_files_received)
         self.ipc_server.action_received.connect(self._on_ipc_action_received)
+        self._main_window_ready = True
 
         self._initial_files = list(initial_files or [])
         self._start_minimized = bool(start_minimized)
@@ -159,7 +199,6 @@ class AltConvertApp:
         self.main_window.quit_requested.connect(self._on_quit)
 
         self.tray.main_window_requested.connect(self._show_main_window)
-        self.tray.drop_window_requested.connect(self._show_main_window)
         self.tray.screen_ocr_requested.connect(self._trigger_screen_ocr_hotkey)
         self.tray.settings_requested.connect(self._show_settings_tab)
         self.tray.settings_changed.connect(self._on_settings_changed)
@@ -230,6 +269,7 @@ class AltConvertApp:
 
         files = get_selected_explorer_files()
         if not files:
+            self.watcher.cancel_menu_active()
             return
 
         slices = get_target_slices(
@@ -240,6 +280,7 @@ class AltConvertApp:
             max_slices=self.config.radial_slices_count,
         )
         if not slices:
+            self.watcher.cancel_menu_active()
             self.tray.notify(APP_NAME, t("notify.no_common_format"))
             return
 
@@ -339,8 +380,12 @@ class AltConvertApp:
         worker.start()
 
     def _toggle_pause_resume(self) -> None:
-        for worker in list(self._workers):
-            if worker.is_paused():
+        active = list(self._workers)
+        if not active:
+            return
+        should_resume = any(w.is_paused() for w in active)
+        for worker in active:
+            if should_resume:
                 worker.resume()
             else:
                 worker.pause()
@@ -725,7 +770,7 @@ def main() -> int:
         controller.start()
         return app.exec()
     finally:
-        ctypes.windll.kernel32.CloseHandle(mutex)
+        _close_win_handle(mutex)
 
 
 if __name__ == "__main__":

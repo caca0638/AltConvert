@@ -47,13 +47,20 @@ def test_ocr_availability_detection(monkeypatch):
     eng = OcrEngine()
     assert isinstance(eng.is_available(), bool)
 
-    # When both WinRT and Tesseract are unavailable
+    # When WinRT, Tesseract, and Ollama are all unavailable
     monkeypatch.setattr(eng, "_check_winrt_ocr", lambda: False)
     monkeypatch.setattr(eng, "_check_tesseract", lambda: False)
+    monkeypatch.setattr(eng, "_check_ollama_ocr", lambda: False)
     OcrEngine._availability_cache = None
     assert eng.is_available() is False
 
+    # When only Ollama Vision is available in auto mode
+    monkeypatch.setattr(eng, "_check_ollama_ocr", lambda: True)
+    OcrEngine._availability_cache = None
+    assert eng.is_available() is True
+
     # When WinRT is available
+    monkeypatch.setattr(eng, "_check_ollama_ocr", lambda: False)
     monkeypatch.setattr(eng, "_check_winrt_ocr", lambda: True)
     OcrEngine._availability_cache = None
     assert eng.is_available() is True

@@ -12,6 +12,16 @@ from altconvert.config import get_app_data_dir
 _CONFIGURED = False
 
 
+class _SafeRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler that ignores Windows cross-process rollover lock errors."""
+
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except (PermissionError, OSError):
+            pass
+
+
 def get_log_path() -> Path:
     """Return the path to the rotating AltConvert log file."""
     return get_app_data_dir() / "altconvert.log"
@@ -29,11 +39,12 @@ def get_logger(name: str = "altconvert") -> logging.Logger:
         ):
             try:
                 log_path = get_log_path()
-                handler = RotatingFileHandler(
+                handler = _SafeRotatingFileHandler(
                     log_path,
                     maxBytes=1_048_576,
                     backupCount=3,
                     encoding="utf-8",
+                    delay=True,
                 )
                 formatter = logging.Formatter(
                     "%(asctime)s [%(levelname)s] %(name)s: %(message)s"

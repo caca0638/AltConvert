@@ -258,6 +258,15 @@ def get_available_ocr_languages(force_refresh: bool = False) -> list[tuple[str, 
 
 
 _WINRT_BATCH_CHUNK = 15
+_SAFE_OCR_LANG_RE = re.compile(r"^[A-Za-z0-9_+-]{1,32}$")
+
+
+def sanitize_ocr_language(language: str | None) -> str:
+    """Validate OCR language tag against strict allowlist to prevent shell/arg injection."""
+    cand = (language or "auto").strip()
+    if not cand or not _SAFE_OCR_LANG_RE.fullmatch(cand):
+        return "auto"
+    return cand
 
 
 def run_windows_ocr_batch(
@@ -269,7 +278,7 @@ def run_windows_ocr_batch(
     if not image_paths:
         return []
 
-    escaped_lang = (language or "auto").replace("'", "''")
+    safe_lang = sanitize_ocr_language(language)
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     results: list[OcrPageResult] = []
     errors: list[str] = []
@@ -285,11 +294,13 @@ def run_windows_ocr_batch(
                 json.dumps([str(p.resolve()) for p in chunk], ensure_ascii=False),
                 encoding="utf-8",
             )
-            escaped_file = str(paths_file.resolve()).replace("'", "''")
+            sub_env = os.environ.copy()
+            sub_env["ALTCONVERT_OCR_LANG"] = safe_lang
+            sub_env["ALTCONVERT_OCR_PATHS"] = str(paths_file.resolve())
             command = (
-                f"$TargetLang = '{escaped_lang}'; "
-                f"$PathsFile = '{escaped_file}'; "
-                f"$Paths = @(); "
+                "$TargetLang = $env:ALTCONVERT_OCR_LANG; "
+                "$PathsFile = $env:ALTCONVERT_OCR_PATHS; "
+                "$Paths = @(); "
                 f"{WINDOWS_OCR_POWERSHELL_SCRIPT}"
             )
             cmd = [
@@ -303,7 +314,9 @@ def run_windows_ocr_batch(
             ]
 
             if cancel_event is not None:
-                res = run_cancellable_process(cmd, timeout=120.0, cancel_event=cancel_event)
+                res = run_cancellable_process(
+                    cmd, timeout=120.0, cancel_event=cancel_event, env=sub_env
+                )
                 if res.cancelled:
                     raise ConversionError("OCR işlemi iptal edildi.")
                 if res.timed_out:
@@ -317,6 +330,7 @@ def run_windows_ocr_batch(
                     encoding="utf-8",
                     errors="replace",
                     creationflags=creationflags,
+                    env=sub_env,
                     timeout=120,
                 )
                 rc, stdout_str, stderr_str = proc.returncode, proc.stdout, proc.stderr
@@ -571,6 +585,8 @@ class OcrEngine(BaseEngine):
             return self._availability_cache
 
         ready = self._check_winrt_ocr() or self._check_tesseract()
+        if not ready and self.provider == "auto":
+            ready = self._check_ollama_ocr()
         OcrEngine._availability_cache = ready
         return ready
 
@@ -1296,10 +1312,9 @@ class OcrEngine(BaseEngine):
 
     def _resolve_unicode_font(self) -> str | None:
         """Return system font path for full Turkish/Unicode character coverage."""
-        candidate = Path("C:/Windows/Fonts/arial.ttf")
-        if candidate.is_file():
-            return str(candidate)
-        candidate2 = Path("C:/Windows/Fonts/segoeui.ttf")
-        if candidate2.is_file():
-            return str(candidate2)
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        for font_name in ("arial.ttf", "segoeui.ttf", "calibri.ttf"):
+            cand = windir / "Fonts" / font_name
+            if cand.is_file():
+                return str(cand)
         return None

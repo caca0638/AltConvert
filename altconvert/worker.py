@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import inspect
 import threading
 import time
@@ -41,7 +42,7 @@ def _path_collides(candidate: Path) -> bool:
     if candidate.parent.exists():
         prefix = f"{candidate.stem}_s"
         suffix = candidate.suffix
-        for existing in candidate.parent.glob(f"{prefix}*{suffix}"):
+        for existing in candidate.parent.glob(f"{glob.escape(prefix)}*{glob.escape(suffix)}"):
             tail = existing.name[len(prefix) : len(existing.name) - len(suffix)]
             if tail.isdigit():
                 return True
@@ -62,9 +63,10 @@ def unique_output_path(
 
     stem = f"{src.stem}{suffix_tag}" if suffix_tag else src.stem
     with _OUTPUT_PATH_LOCK:
-        # Prune stale reservations that are already materialized or old.
+        # Prune stale reservations that are already materialized on disk.
         if len(_RESERVED_PATHS) > 512:
-            _RESERVED_PATHS.clear()
+            stale = {p for p in _RESERVED_PATHS if p.exists()}
+            _RESERVED_PATHS.difference_update(stale)
         candidate = base_dir / f"{stem}.{clean_ext}"
         if not _path_collides(candidate):
             _RESERVED_PATHS.add(candidate.resolve())
@@ -120,31 +122,29 @@ def _call_ffmpeg_convert(
     cancel_event: threading.Event,
     progress_callback,
     audio_bitrate: str,
+    video_quality_preset: str | None = None,
 ) -> None:
-    """Invoke FFmpeg convert_cancellable, passing audio_bitrate when supported."""
+    """Invoke FFmpeg convert_cancellable, passing optional audio/video kwargs when supported."""
     fn = ff_eng.convert_cancellable
     try:
         sig = inspect.signature(fn)
-        accepts_bitrate = "audio_bitrate" in sig.parameters or any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
+        has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        extra_kw: dict[str, object] = {}
+        if has_kw or "audio_bitrate" in sig.parameters:
+            extra_kw["audio_bitrate"] = audio_bitrate
+        if video_quality_preset is not None and (
+            has_kw or "video_quality_preset" in sig.parameters
+        ):
+            extra_kw["video_quality_preset"] = video_quality_preset
     except (TypeError, ValueError):
-        accepts_bitrate = False
-    if accepts_bitrate:
-        fn(
-            src,
-            dst,
-            cancel_event=cancel_event,
-            progress_callback=progress_callback,
-            audio_bitrate=audio_bitrate,
-        )
-    else:
-        fn(
-            src,
-            dst,
-            cancel_event=cancel_event,
-            progress_callback=progress_callback,
-        )
+        extra_kw = {}
+    fn(
+        src,
+        dst,
+        cancel_event=cancel_event,
+        progress_callback=progress_callback,
+        **extra_kw,  # type: ignore[arg-type]
+    )
 
 
 def _call_ffmpeg_compress(
@@ -301,6 +301,20 @@ class ConversionWorker(QThread):
 
         if self.action == "merge_pdf":
             if self.files:
+                self._wait_if_paused(self.files[0])
+                if self._cancel_event.is_set():
+                    for f in self.files:
+                        self.item_status_changed.emit(str(f), "İptal Edildi", 0)
+                    failed.append((self.files[0], "İşlem iptal edildi."))
+                    self.finished_batch.emit(
+                        BatchResult(
+                            succeeded=succeeded,
+                            failed=failed,
+                            pairs=pairs,
+                            source_sizes=source_sizes,
+                        )
+                    )
+                    return
                 for f in self.files:
                     self.item_status_changed.emit(str(f), "Dönüştürülüyor", 10)
                 self.progress_changed.emit(0, 1, self.files[0].name, 0)
@@ -444,7 +458,10 @@ class ConversionWorker(QThread):
     def _run_single(self, src: Path, out_dir: Path | None, idx: int, total: int) -> Path:
         if self.action == "compress_pdf":
             dst = unique_output_path(src, "pdf", output_dir=out_dir, suffix_tag="_kucuk")
-            compress_pdf(src, dst, dpi=self.pdf_compress_dpi)
+            try:
+                compress_pdf(src, dst, dpi=self.pdf_compress_dpi)
+            finally:
+                _release_reserved_path(dst)
             _log.info("Compressed PDF %s -> %s", src, dst)
             return dst
 
@@ -454,40 +471,53 @@ class ConversionWorker(QThread):
             pillow_eng = self.registry.get_engine("pillow")
             if not isinstance(pillow_eng, PillowEngine):
                 pillow_eng = PillowEngine()
-            pillow_eng.compress_image(src, dst, quality=min(75, self.image_quality))
+            try:
+                pillow_eng.compress_image(src, dst, quality=min(75, self.image_quality))
+            finally:
+                _release_reserved_path(dst)
             _log.info("Compressed image %s -> %s", src, dst)
             return dst
 
         if self.action == "compress_video":
-            dst = unique_output_path(src, "mp4", output_dir=out_dir, suffix_tag="_kucuk")
             ff_eng = self.registry.get_engine("ffmpeg")
             if not isinstance(ff_eng, FFmpegEngine) or not ff_eng.is_available():
                 raise ConversionError("Video sıkıştırma için FFmpeg bulunamadı.")
-            _call_ffmpeg_compress(
-                ff_eng,
-                src,
-                dst,
-                cancel_event=self._cancel_event,
-                progress_callback=lambda pct: self.progress_changed.emit(idx, total, src.name, pct),
-                quality_preset=self.video_quality_preset,
-                audio_bitrate=self.audio_bitrate,
-            )
+            dst = unique_output_path(src, "mp4", output_dir=out_dir, suffix_tag="_kucuk")
+            try:
+                _call_ffmpeg_compress(
+                    ff_eng,
+                    src,
+                    dst,
+                    cancel_event=self._cancel_event,
+                    progress_callback=lambda pct: self.progress_changed.emit(
+                        idx, total, src.name, pct
+                    ),
+                    quality_preset=self.video_quality_preset,
+                    audio_bitrate=self.audio_bitrate,
+                )
+            finally:
+                _release_reserved_path(dst)
             _log.info("Compressed video %s -> %s", src, dst)
             return dst
 
         if self.action == "extract_audio_mp3":
-            dst = unique_output_path(src, "mp3", output_dir=out_dir)
             ff_eng = self.registry.get_engine("ffmpeg")
             if not isinstance(ff_eng, FFmpegEngine) or not ff_eng.is_available():
                 raise ConversionError("Ses ayıklama için FFmpeg bulunamadı.")
-            _call_ffmpeg_convert(
-                ff_eng,
-                src,
-                dst,
-                cancel_event=self._cancel_event,
-                progress_callback=lambda pct: self.progress_changed.emit(idx, total, src.name, pct),
-                audio_bitrate=self.audio_bitrate,
-            )
+            dst = unique_output_path(src, "mp3", output_dir=out_dir)
+            try:
+                _call_ffmpeg_convert(
+                    ff_eng,
+                    src,
+                    dst,
+                    cancel_event=self._cancel_event,
+                    progress_callback=lambda pct: self.progress_changed.emit(
+                        idx, total, src.name, pct
+                    ),
+                    audio_bitrate=self.audio_bitrate,
+                )
+            finally:
+                _release_reserved_path(dst)
             _log.info("Extracted audio %s -> %s via FFmpeg", src, dst)
             return dst
 
@@ -533,6 +563,14 @@ class ConversionWorker(QThread):
                     cancel_event=self._cancel_event,
                     progress_callback=lambda pct: self._emit_item_progress(idx, total, src, pct),
                     audio_bitrate=self.audio_bitrate,
+                    video_quality_preset=self.video_quality_preset,
+                )
+            elif isinstance(engine, WebAudioEngine):
+                engine.convert_cancellable(
+                    src,
+                    dst,
+                    cancel_event=self._cancel_event,
+                    audio_bitrate=self.audio_bitrate,
                 )
             elif isinstance(engine, PyMuPDFEngine):
                 engine.convert_cancellable(
@@ -572,8 +610,13 @@ class ConversionWorker(QThread):
                 engine.convert_cancellable(src, dst, cancel_event=self._cancel_event)
         finally:
             _release_reserved_path(dst)
-        _log.info("Converted %s -> %s via %s", src, dst, engine.id)
-        return dst
+        actual_dst = dst
+        if not actual_dst.is_file():
+            first_page = dst.with_name(f"{dst.stem}_s1{dst.suffix}")
+            if first_page.is_file():
+                actual_dst = first_page
+        _log.info("Converted %s -> %s via %s", src, actual_dst, engine.id)
+        return actual_dst
 
 
 class UrlConvertWorker(QThread):
@@ -631,6 +674,7 @@ class UrlConvertWorker(QThread):
                 failed.append((raw_url, "İşlem iptal edildi."))
                 continue
             self.progress_changed.emit(idx, total, raw_url, 15)
+            reserved_dst: Path | None = None
             try:
                 norm_url = normalize_web_url(raw_url)
                 if self.is_file_target and len(self.urls) == 1:
@@ -642,6 +686,7 @@ class UrlConvertWorker(QThread):
                     dst = unique_output_path(
                         anchor, self.target_ext, output_dir=self.target_path
                     )
+                    reserved_dst = dst
 
                 if web_audio_eng is not None:
                     web_audio_eng.convert_url_to_mp3(
@@ -667,6 +712,9 @@ class UrlConvertWorker(QThread):
             except Exception as exc:
                 _log.exception("Unexpected URL %s error for %s", self.target_ext.upper(), raw_url)
                 failed.append((raw_url, f"Beklenmeyen hata: {exc}"))
+            finally:
+                if reserved_dst is not None:
+                    _release_reserved_path(reserved_dst)
             self.progress_changed.emit(idx + 1, total, raw_url, 100)
 
         self.finished_urls.emit(pairs, failed, first_out)

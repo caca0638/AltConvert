@@ -17,8 +17,16 @@ from altconvert import __app_name__, __version__
 from altconvert.config import AppConfig
 from altconvert.engines import EngineRegistry
 from altconvert.i18n import t
-from altconvert.shell_integration import install_context_menu, is_context_menu_installed
-from altconvert.ui.theme import apply_windows_titlebar_theme, build_app_stylesheet
+from altconvert.shell_integration import (
+    install_context_menu,
+    is_context_menu_installed,
+    uninstall_context_menu,
+)
+from altconvert.ui.theme import (
+    apply_windows_titlebar_theme,
+    build_app_palette,
+    build_app_stylesheet,
+)
 
 
 class OnboardingDialog(QDialog):
@@ -36,6 +44,7 @@ class OnboardingDialog(QDialog):
         self.setWindowTitle(f"{t('onboarding.title')} — {__app_name__} v{__version__}")
         self.setMinimumSize(540, 460)
         self.setModal(True)
+        self.setPalette(build_app_palette(config.theme))
         self.setStyleSheet(build_app_stylesheet(config.theme))
         apply_windows_titlebar_theme(int(self.winId()), config.theme)
         self._build_ui()
@@ -115,6 +124,12 @@ class OnboardingDialog(QDialog):
         footer.addWidget(start_btn)
         root.addLayout(footer)
 
+    def reject(self) -> None:
+        if not self._config.first_run_completed:
+            self._config.first_run_completed = True
+            self._config.save()
+        super().reject()
+
     def _on_finish(self) -> None:
         from altconvert.ui.tray import set_windows_startup
 
@@ -123,6 +138,8 @@ class OnboardingDialog(QDialog):
         self._config.context_menu_enabled = self.ctx_check.isChecked()
         if self.ctx_check.isChecked() and not is_context_menu_installed():
             install_context_menu()
+        elif not self.ctx_check.isChecked() and is_context_menu_installed():
+            uninstall_context_menu()
         set_windows_startup(self._config.start_with_windows)
         self._config.save()
         self.accept()

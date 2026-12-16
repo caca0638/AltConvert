@@ -7,19 +7,21 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from altconvert.engines import ConversionError, EngineRegistry
-from altconvert.engines.ffmpeg_engine import FFmpegEngine
+from altconvert.engines.ffmpeg_engine import AUDIO_FORMATS, VIDEO_FORMATS, FFmpegEngine
 from altconvert.engines.image_tools import SUPPORTED_IMAGE_TOOL_EXTS, process_image
 from altconvert.engines.pdf_tools import watermark_pdf
 from altconvert.engines.pillow_engine import PillowEngine
 from altconvert.engines.pymupdf_engine import compress_pdf
+from altconvert.engines.web_audio_engine import WebAudioEngine
 from altconvert.logging_setup import get_logger
 from altconvert.registry import CONVERSION_RULES
-from altconvert.worker import unique_output_path
+from altconvert.worker import _output_verified, _release_reserved_path, unique_output_path
 
 _log = get_logger("altconvert.pipelines")
 
@@ -146,10 +148,13 @@ def run_pipeline_on_file(
     *,
     output_dir: Path | None = None,
     preferred_doc_engine: str = "auto",
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     """Execute a multi-step PipelineProfile on a single source file and return output path."""
     if not src.is_file():
         raise ConversionError(f"Dosya bulunamadı: {src}")
+    if cancel_event is not None and cancel_event.is_set():
+        raise ConversionError("İşlem iptal edildi.")
 
     src_ext = src.suffix.lower().lstrip(".")
     dst_ext = profile.target_ext.lower().lstrip(".") or src_ext
@@ -158,96 +163,153 @@ def run_pipeline_on_file(
     suffix_tag = f"_{profile.id}" if dst_ext == src_ext else ""
     dst = unique_output_path(src, dst_ext, output_dir=dst_dir, suffix_tag=suffix_tag)
 
-    # Path A: Image -> Image (single-pass EXIF strip + resize + quality + format conversion)
-    if src_ext in SUPPORTED_IMAGE_TOOL_EXTS and dst_ext in SUPPORTED_IMAGE_TOOL_EXTS:
-        process_image(
-            src,
-            dst,
-            strip_metadata=profile.strip_metadata,
-            max_width=profile.max_width,
-            max_height=profile.max_height,
-            scale_percent=profile.scale_percent,
-            quality=profile.quality,
-        )
-        _maybe_trash(src, profile.trash_original)
-        return dst
-
-    # Path B: Multi-step conversion (stage in destination directory for same-drive atomic replace)
-    with tempfile.TemporaryDirectory(prefix=".altpipe_", dir=str(dst_dir)) as tmp:
-        tmp_dir = Path(tmp)
-        work_src = src
-
-        # If converting an image to PDF and metadata strip/resize is requested, pre-process first.
-        if (
-            src_ext in SUPPORTED_IMAGE_TOOL_EXTS
-            and dst_ext == "pdf"
-            and (
-                profile.strip_metadata
-                or profile.max_width > 0
-                or profile.max_height > 0
-                or profile.scale_percent != 100
-            )
-        ):
-            pre_img = tmp_dir / f"{src.stem}_clean.png"
+    try:
+        # Path A: Image -> Image (single-pass EXIF strip + resize + quality + format conversion)
+        if src_ext in SUPPORTED_IMAGE_TOOL_EXTS and dst_ext in SUPPORTED_IMAGE_TOOL_EXTS:
             process_image(
                 src,
-                pre_img,
+                dst,
                 strip_metadata=profile.strip_metadata,
                 max_width=profile.max_width,
                 max_height=profile.max_height,
                 scale_percent=profile.scale_percent,
                 quality=profile.quality,
             )
-            work_src = pre_img
-            src_ext = "png"
+            if _output_verified(dst):
+                _maybe_trash(src, profile.trash_original)
+            return dst
 
-        # Convert to target format (or copy via post-processing if already same ext, e.g. PDF->PDF)
-        stage_out = tmp_dir / f"stage.{dst_ext}"
-        if src_ext == dst_ext and dst_ext == "pdf":
-            if profile.compress_pdf:
-                compress_pdf(work_src, stage_out, dpi=profile.pdf_dpi)
-            else:
-                stage_out.write_bytes(work_src.read_bytes())
-        else:
-            candidates = CONVERSION_RULES.get(src_ext, {}).get(dst_ext, ())
-            engine = registry.resolve_engine(
-                src_ext,
-                dst_ext,
-                candidate_ids=candidates,
-                preferred_doc_engine=preferred_doc_engine,
+        # Path B: Multi-step conversion (stage in destination dir for same-drive atomic replace)
+        tmp_dir = Path(tempfile.mkdtemp(prefix=".altpipe_", dir=str(dst_dir)))
+        try:
+            work_src = src
+
+            # Pre-process images (including rasterizing svg/gif/ico) when strip/resize requested.
+            wants_img_ops = (
+                profile.strip_metadata
+                or profile.max_width > 0
+                or profile.max_height > 0
+                or profile.scale_percent != 100
             )
-            if engine is None:
-                raise ConversionError(
-                    f"Profil '{profile.name}' için uygun motor bulunamadı ({src_ext} -> {dst_ext})."
+            if src_ext in SUPPORTED_IMAGE_TOOL_EXTS and dst_ext == "pdf" and wants_img_ops:
+                pre_img = tmp_dir / f"{src.stem}_clean.png"
+                process_image(
+                    src,
+                    pre_img,
+                    strip_metadata=profile.strip_metadata,
+                    max_width=profile.max_width,
+                    max_height=profile.max_height,
+                    scale_percent=profile.scale_percent,
+                    quality=profile.quality,
                 )
-            if isinstance(engine, PillowEngine):
-                engine.convert(work_src, stage_out, quality=profile.quality)
-            elif isinstance(engine, FFmpegEngine):
-                engine.convert_cancellable(
+                work_src = pre_img
+                src_ext = "png"
+
+            stage_out = tmp_dir / f"stage.{dst_ext}"
+            if src_ext == dst_ext and dst_ext == "pdf":
+                if profile.compress_pdf:
+                    compress_pdf(work_src, stage_out, dpi=profile.pdf_dpi)
+                else:
+                    shutil.copy2(work_src, stage_out)
+            elif src_ext == dst_ext and (dst_ext in AUDIO_FORMATS or dst_ext in VIDEO_FORMATS):
+                ff_eng = registry.get_engine("ffmpeg")
+                if not isinstance(ff_eng, FFmpegEngine) or not ff_eng.is_available():
+                    raise ConversionError(
+                        f"Profil '{profile.name}' için FFmpeg bulunamadı ({src_ext} -> {dst_ext})."
+                    )
+                ff_eng.convert_cancellable(
                     work_src,
                     stage_out,
+                    cancel_event=cancel_event,
                     audio_bitrate=profile.audio_bitrate,
                     video_quality_preset=profile.video_quality_preset,
                 )
             else:
-                engine.convert(work_src, stage_out)
+                candidates = CONVERSION_RULES.get(src_ext, {}).get(dst_ext, ())
+                engine = registry.resolve_engine(
+                    src_ext,
+                    dst_ext,
+                    candidate_ids=candidates,
+                    preferred_doc_engine=preferred_doc_engine,
+                )
+                if engine is None:
+                    raise ConversionError(
+                        f"Profil '{profile.name}' için uygun motor bulunamadı "
+                        f"({src_ext} -> {dst_ext})."
+                    )
+                if isinstance(engine, PillowEngine):
+                    engine.convert(work_src, stage_out, quality=profile.quality)
+                    if wants_img_ops and dst_ext in SUPPORTED_IMAGE_TOOL_EXTS:
+                        cleaned_out = tmp_dir / f"stage_clean.{dst_ext}"
+                        process_image(
+                            stage_out,
+                            cleaned_out,
+                            strip_metadata=profile.strip_metadata,
+                            max_width=profile.max_width,
+                            max_height=profile.max_height,
+                            scale_percent=profile.scale_percent,
+                            quality=profile.quality,
+                        )
+                        stage_out = cleaned_out
+                elif isinstance(engine, FFmpegEngine):
+                    engine.convert_cancellable(
+                        work_src,
+                        stage_out,
+                        cancel_event=cancel_event,
+                        audio_bitrate=profile.audio_bitrate,
+                        video_quality_preset=profile.video_quality_preset,
+                    )
+                elif isinstance(engine, WebAudioEngine):
+                    engine.convert_cancellable(
+                        work_src,
+                        stage_out,
+                        cancel_event=cancel_event,
+                        audio_bitrate=profile.audio_bitrate,
+                    )
+                else:
+                    engine.convert_cancellable(work_src, stage_out, cancel_event=cancel_event)
 
-            if dst_ext == "pdf" and profile.compress_pdf:
-                comp_out = tmp_dir / "compressed.pdf"
-                compress_pdf(stage_out, comp_out, dpi=profile.pdf_dpi)
-                stage_out = comp_out
+                if dst_ext == "pdf" and profile.compress_pdf:
+                    comp_out = tmp_dir / "compressed.pdf"
+                    compress_pdf(stage_out, comp_out, dpi=profile.pdf_dpi)
+                    stage_out = comp_out
 
-        # Optional PDF watermark stage
-        if dst_ext == "pdf" and profile.watermark_text:
-            wm_out = tmp_dir / "watermarked.pdf"
-            watermark_pdf(stage_out, wm_out, text=profile.watermark_text)
-            stage_out = wm_out
+            # Optional PDF watermark stage
+            if dst_ext == "pdf" and profile.watermark_text:
+                wm_out = tmp_dir / "watermarked.pdf"
+                watermark_pdf(stage_out, wm_out, text=profile.watermark_text)
+                stage_out = wm_out
 
-        _atomic_move_file(stage_out, dst)
+            # Handle multi-page PDF -> PNG/JPG outputs (stage_s1.png, stage_s2.png, ...)
+            final_primary = dst
+            if stage_out.is_file():
+                _atomic_move_file(stage_out, dst)
+            else:
+                page_files = sorted(
+                    tmp_dir.glob(f"{stage_out.stem}_s*{stage_out.suffix}"),
+                    key=lambda p: (
+                        int(p.stem.rsplit("_s", 1)[-1])
+                        if p.stem.rsplit("_s", 1)[-1].isdigit()
+                        else 0
+                    ),
+                )
+                if not page_files:
+                    raise ConversionError(f"Çıktı dosyası üretilemedi: {dst.name}")
+                moved_pages: list[Path] = []
+                for idx_p, pg_file in enumerate(page_files, start=1):
+                    target_pg = dst.with_name(f"{dst.stem}_s{idx_p}{dst.suffix}")
+                    _atomic_move_file(pg_file, target_pg)
+                    moved_pages.append(target_pg)
+                final_primary = moved_pages[0]
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    _maybe_trash(src, profile.trash_original)
-    _log.info("Pipeline '%s' processed %s -> %s", profile.id, src.name, dst.name)
-    return dst
+        if _output_verified(final_primary):
+            _maybe_trash(src, profile.trash_original)
+        _log.info("Pipeline '%s' processed %s -> %s", profile.id, src.name, final_primary.name)
+        return final_primary
+    finally:
+        _release_reserved_path(dst)
 
 
 def _atomic_move_file(src: Path, dst: Path) -> None:

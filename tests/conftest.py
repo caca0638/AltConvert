@@ -61,13 +61,16 @@ def qt_cleanup(qapp):
     qapp.processEvents()
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def isolated_appdata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Isolate %LOCALAPPDATA% to a temporary directory."""
-    fake_appdata = tmp_path / "AppData" / "Local"
-    fake_appdata.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("LOCALAPPDATA", str(fake_appdata))
-    return fake_appdata
+    """Isolate %LOCALAPPDATA% and %APPDATA% to a temporary directory for every test."""
+    fake_local = tmp_path / "AppData" / "Local"
+    fake_roaming = tmp_path / "AppData" / "Roaming"
+    fake_local.mkdir(parents=True, exist_ok=True)
+    fake_roaming.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(fake_local))
+    monkeypatch.setenv("APPDATA", str(fake_roaming))
+    return fake_local
 
 
 @pytest.fixture

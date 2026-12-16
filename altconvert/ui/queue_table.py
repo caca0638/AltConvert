@@ -98,7 +98,7 @@ class ConversionQueueTable(QTableWidget):
         for col in (1, 2, 3, 4):
             self.horizontalHeader().setSectionResizeMode(col, resize_to_contents)
         self.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(5, 76)
+        self.setColumnWidth(5, 86)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.verticalHeader().setVisible(False)
@@ -221,9 +221,10 @@ class ConversionQueueTable(QTableWidget):
             open_btn = QPushButton(t("queue.open_folder"), holder)
             open_btn.setObjectName("QueueOpenBtn")
             open_btn.setToolTip(f"{t('history.reveal')}: {output_path.name}")
-            open_btn.setFixedSize(38, 22)
+            open_btn.setMinimumWidth(46)
+            open_btn.setFixedHeight(22)
             open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            open_btn.setStyleSheet("padding: 0; font-size: 10px;")
+            open_btn.setStyleSheet("padding: 0 4px; font-size: 10px;")
             open_btn.clicked.connect(
                 lambda _=False, dst=output_path: self.reveal_requested.emit(dst)
             )
@@ -242,8 +243,9 @@ class ConversionQueueTable(QTableWidget):
     def remove_by_path(self, src_file: Path) -> None:
         for r, entry in enumerate(self._items_data):
             if entry["file"] == src_file:
-                self.removeRow(r)
                 self._items_data.pop(r)
+                self.removeRow(r)
+                self._on_selection_changed()
                 self.queue_changed.emit()
                 break
 
@@ -292,10 +294,11 @@ class ConversionQueueTable(QTableWidget):
     def remove_selected_rows(self) -> None:
         selected = sorted({idx.row() for idx in self.selectedIndexes()}, reverse=True)
         for r in selected:
-            self.removeRow(r)
             if 0 <= r < len(self._items_data):
                 self._items_data.pop(r)
+            self.removeRow(r)
         if selected:
+            self._on_selection_changed()
             self.queue_changed.emit()
 
     def clear_completed(self) -> None:
@@ -306,11 +309,12 @@ class ConversionQueueTable(QTableWidget):
             if entry_key == "done" or (
                 item is not None and _infer_status_key(item.text()) == "done"
             ):
-                self.removeRow(r)
                 if 0 <= r < len(self._items_data):
                     self._items_data.pop(r)
+                self.removeRow(r)
                 changed = True
         if changed:
+            self._on_selection_changed()
             self.queue_changed.emit()
 
     def get_files(self) -> list[Path]:
@@ -340,10 +344,16 @@ class ConversionQueueTable(QTableWidget):
         )
         return t("queue.summary_stats", ok=succeeded, err=failed)
 
-    def selected_file(self) -> Path | None:
+    def selected_entry(self) -> dict[str, object] | None:
         rows = sorted({idx.row() for idx in self.selectedIndexes()})
         if rows and 0 <= rows[0] < len(self._items_data):
-            f = self._items_data[rows[0]]["file"]
+            return self._items_data[rows[0]]
+        return None
+
+    def selected_file(self) -> Path | None:
+        entry = self.selected_entry()
+        if entry is not None:
+            f = entry["file"]
             return f if isinstance(f, Path) else None
         return None
 
