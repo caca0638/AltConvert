@@ -7,6 +7,8 @@
 
 [English](README.md) | [Türkçe](README.tr.md) | [Español](README.es.md)
 
+**[Download AltConvert for Windows](https://github.com/caca0638/AltConvert/releases/latest)**
+
 AltConvert is a local Windows file converter built with Python and PySide6. Select files in Explorer or on the Desktop, hold `Left Alt` for ~300 ms, and pick the output format from the radial menu. Everything runs on your machine without uploading files or needing accounts.
 
 If you prefer a regular desktop window or scripting, it also includes a batch queue, an offline OCR workspace, PDF/image utilities, watch folders, an Explorer context menu entry, and a headless CLI.
@@ -26,7 +28,7 @@ If you prefer a regular desktop window or scripting, it also includes a batch qu
 ## What it does
 
 - Hold `Left Alt` over selected files in File Explorer (Windows 11 tabs supported) or Desktop to convert, merge into one PDF (`PDF+`), extract audio, or compress in place.
-- Covers 47 input formats (316 conversion pairs): images (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, Office documents (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, tabular data (`CSV`, `XLSX`, `JSON`), and video/audio through FFmpeg.
+- Covers 47 input formats (318 conversion pairs): images (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, Office documents (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, tabular data (`CSV`, `XLSX`, `JSON`), and video/audio through FFmpeg.
 - Tools tab (`Ctrl+3`) handles day-to-day PDF and image tasks without extra apps: split/reorder/encrypt/decrypt/watermark PDFs, strip EXIF/GPS/XMP metadata, batch resize, reusable multi-step profiles, and background watch folders.
 - Built-in OCR tab and screen snipping (`Alt+Shift+T`) use Windows Media OCR out of the box (no extra download). Optional Tesseract and local Ollama vision models (`glm-ocr`, `qwen3-vl`) can be enabled for handwriting, searchable PDFs, or local text cleanup.
 - Web links and `.url` files can be saved as A4 PDFs (via installed Edge/Chrome headless) or extracted to MP3 (via `yt-dlp` + FFmpeg).
@@ -71,7 +73,7 @@ To build packages locally:
 ## Supported formats
 
 <details>
-<summary>Show format and engine matrix (47 sources, 316 pairs)</summary>
+<summary>Show format and engine matrix (47 sources, 318 pairs)</summary>
 
 | Category | Formats | Engine |
 |---|---|---|

@@ -7,6 +7,8 @@
 
 [English](README.md) | [Türkçe](README.tr.md) | [Español](README.es.md)
 
+**[Windows için AltConvert’i indir](https://github.com/caca0638/AltConvert/releases/latest)**
+
 AltConvert, Python ve PySide6 ile yazılmış yerel bir Windows dosya dönüştürücüsüdür. Dosya Gezgini'nde veya Masaüstünde dosyaları seçip `Sol Alt` tuşuna ~300 ms basılı tuttuğunuzda açılan radyal menüden hedef formatı seçebilirsiniz. Dönüşümler tamamen bilgisayarınızda çalışır; dosya yükleme, hesap ya da reklam yoktur.
 
 Radyal menüye ek olarak toplu kuyruk arayüzü, çevrimdışı OCR sekmesi, PDF/görsel araçları, izlenen klasörler, Explorer sağ tık menüsü ve komut satırı (CLI) içerir.
@@ -26,7 +28,7 @@ Radyal menüye ek olarak toplu kuyruk arayüzü, çevrimdışı OCR sekmesi, PDF
 ## Neler yapabilir?
 
 - Dosya Gezgini'nde (Windows 11 sekmeleri dahil) veya Masaüstünde seçili dosyalarda `Sol Alt` basılı tutup anında format dönüştürme, tek PDF'te birleştirme (`PDF+`), ses ayıklama veya sıkıştırma yapabilirsiniz.
-- 47 kaynak format (316 dönüşüm çifti): görseller (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, Ofis belgeleri (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, tablo verileri (`CSV`, `XLSX`, `JSON`) ve FFmpeg ile video/ses formatları.
+- 47 kaynak format (318 dönüşüm çifti): görseller (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, Ofis belgeleri (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, tablo verileri (`CSV`, `XLSX`, `JSON`) ve FFmpeg ile video/ses formatları.
 - Araçlar sekmesi (`Ctrl+3`) ile PDF bölme, sayfa sıralama/silme, AES-256 şifreleme/çözme, filigran ekleme, görsellerden EXIF/GPS/XMP temizleme, toplu boyutlandırma, çok adımlı özel profiller ve izlenen klasörler (Watch Folders) tek yerde toplanır.
 - OCR sekmesi ve ekran yakalama (`Alt+Shift+T`) ek indirme gerektirmeden Windows Media OCR ile çalışır. İsterseniz el yazısı, aranabilir PDF veya yerel yazım düzeltme için Tesseract ya da yerel Ollama (`glm-ocr`, `qwen3-vl`) açabilirsiniz.
 - Web linkleri ve `.url` dosyaları yerel Edge/Chrome ile A4 PDF'e, `yt-dlp` + FFmpeg ile MP3'e çevrilebilir.
