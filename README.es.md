@@ -7,6 +7,8 @@
 
 [English](README.md) | [Türkçe](README.tr.md) | [Español](README.es.md)
 
+**[Descargar AltConvert para Windows](https://github.com/caca0638/AltConvert/releases/latest)**
+
 AltConvert es un conversor de archivos local para Windows hecho con Python y PySide6. Selecciona archivos en el Explorador o el Escritorio, mantén pulsado `Alt Izquierdo` (~300 ms) y elige el formato de salida en el menú radial. Todo se procesa en tu equipo, sin subir archivos ni pedir cuentas.
 
 También incluye una ventana de escritorio con cola por lotes, pestaña de OCR sin conexión, herramientas de PDF e imagen, carpetas vigiladas, entrada en el menú contextual de Windows y una CLI.
@@ -26,7 +28,7 @@ También incluye una ventana de escritorio con cola por lotes, pestaña de OCR s
 ## Qué incluye
 
 - Menú radial con `Alt Izquierdo` en el Explorador (incluidas pestañas de Windows 11) o Escritorio para convertir, unir PDFs (`PDF+`), extraer audio o comprimir archivos.
-- 47 formatos de entrada (316 pares): imágenes (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, documentos Office (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, datos (`CSV`, `XLSX`, `JSON`) y video/audio con FFmpeg.
+- 47 formatos de entrada (318 pares): imágenes (`PNG`, `JPG`, `WEBP`, `HEIC`, `AVIF`, `SVG`, `ICO`, `GIF`, `TIFF`, `BMP`), `PDF`, `EPUB`, documentos Office (`DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`), Markdown, datos (`CSV`, `XLSX`, `JSON`) y video/audio con FFmpeg.
 - Pestaña Herramientas (`Ctrl+3`): dividir, reordenar, cifrar/descifrar AES-256 y poner marca de agua en PDFs; eliminar EXIF/GPS/XMP y redimensionar imágenes por lotes; perfiles multipaso reutilizables y carpetas vigiladas en segundo plano.
 - OCR y captura de pantalla (`Alt+Shift+T`) listos sin descargas extra gracias a Windows Media OCR, con soporte opcional para Tesseract y Ollama local (`glm-ocr`, `qwen3-vl`).
 - Conversión de enlaces web y accesos `.url` a PDF A4 (Edge/Chrome headless) o MP3 (`yt-dlp` + FFmpeg).
